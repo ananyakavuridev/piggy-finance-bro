@@ -1,5 +1,4 @@
 // src/RetroWindow.jsx
-import React from "react";
 
 function RetroWindow({ title, onClose, children }) {
   return (

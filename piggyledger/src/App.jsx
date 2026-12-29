@@ -1,439 +1,874 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import "./App.css";
 import LandingPage from "./LandingPage";
 import ChooseType from "./ChooseType";
 import CreatePiggy from "./CreatePiggy";
 import Dashboard from "./Dashboard";
+import SavingsSimulator from "./components/SavingsSimulator";
+import AchievementsView from "./components/AchievementsView";
+import PiggyLetterView from "./components/PiggyLetterView";
+import AskPiggyView from "./components/AskPiggyView";
+import PiggyWrappedView from "./components/PiggyWrappedView";
+import { Modal, PageHeader } from "./components/Common";
+import {
+  HomeView,
+  GoalsView,
+  WalletView,
+  PassbookView,
+  SettingsView,
+} from "./components/DemoViews";
+import {
+  readDemoState,
+  writeDemoState,
+  resetDemoState,
+  makeId,
+  getDemoUserId,
+  makeTransaction,
+  appendTransaction,
+  validateDemoTransaction,
+  createGoalInviteCode,
+  redeemGoalInvite,
+  revokeGoalInvite,
+} from "./demoStore";
+import { getAmlReviewFlag, isValidGoalDate } from "./finance";
 import { useSound } from "./useSound";
 
-// 🌐 FIXED: Static imports moved to the top to stop dynamic routing errors
-import { fetchPiggyLetter, askPiggyAnything } from "./aiService";
+const primaryNav = [
+  { id: "home", label: "Home", icon: "⌂" },
+  { id: "goals", label: "Goals", icon: "◉" },
+  { id: "wallet", label: "Wallet", icon: "▣" },
+  { id: "passbook", label: "Passbook", icon: "▤" },
+  { id: "simulator", label: "Simulator", icon: "↗" },
+];
 
-// Import custom icon assets
-import pigicon from "./assets/pigicon.png";
-import passbookicon from "./assets/passbookicon.png";
-import lettericon from "./assets/lettericon.png";
-import taskbarImg from "./assets/taskbar.jpeg";
+const moreNav = [
+  { id: "achievements", label: "Achievements", icon: "★" },
+  { id: "wrapped", label: "Wrapped", icon: "◇" },
+  { id: "letter", label: "Piggy Letter", icon: "✉" },
+  { id: "chat", label: "Ask Piggy", icon: "…" },
+  { id: "settings", label: "Settings", icon: "⚙" },
+];
+
+function getDemoUserOptions(state, role) {
+  const options = new Map();
+  const add = (name) => {
+    const cleanName = String(name || "").trim();
+    if (cleanName && !options.has(cleanName)) options.set(cleanName, { name: cleanName, id: getDemoUserId(cleanName) });
+  };
+  if (role === "child") {
+    state.familyRoster.filter((member) => member.role === "child" && member.status === "accepted")
+      .forEach((member) => add(member.name));
+  } else if (role === "parent") {
+    state.familyRoster.filter((member) => member.role === "parent" && member.status === "accepted")
+      .forEach((member) => add(member.name));
+    state.goals.filter((goal) => goal.type === "Community / Cause")
+      .forEach((goal) => add(goal.community?.organizer));
+  } else if (role === "reviewer") {
+    state.goals.filter((goal) => goal.type === "Community / Cause")
+      .forEach((goal) => (goal.community?.admins || []).forEach((name) => add(name)));
+  } else {
+    state.goals.filter((goal) => ["Family", "Friends"].includes(goal.type))
+      .forEach((goal) => goal.members.forEach((name) => add(name)));
+  }
+  if (!options.size) add(state.profile.name);
+  return [...options.values()];
+}
 
 function App() {
+  const initial = useMemo(() => readDemoState(), []);
+  const [state, setState] = useState(initial.data);
+  const [stage, setStage] = useState(initial.data.hasStarted ? "app" : "landing");
+  const [selectedType, setSelectedType] = useState("Solo");
+  const [activeView, setActiveView] = useState("home");
+  const [activeGoalId, setActiveGoalId] = useState(initial.data.goals[0]?.id || null);
+  const [showReset, setShowReset] = useState(false);
+  const [showApprovals, setShowApprovals] = useState(false);
+  const [showMobileMore, setShowMobileMore] = useState(false);
+  const [celebrationKey, setCelebrationKey] = useState(0);
+  const [approvalNotice, setApprovalNotice] = useState("");
   const { playClick } = useSound();
-  
-  const withSound = (action) => (...args) => {
-    if (typeof playClick === "function") playClick();
-    action(...args);
+
+  useEffect(() => {
+    writeDemoState(state);
+  }, [state]);
+
+  const updateState = (updater) => setState((current) => typeof updater === "function" ? updater(current) : updater);
+  const play = () => {
+    if (state.profile.soundEnabled) playClick();
   };
 
-  const [currentStep, setCurrentStep] = useState("landing");
-  const [piggies, setPiggies] = useState([]);
-  const [activePiggyIndex, setActivePiggyIndex] = useState(null);
-  const [globalWallet, setGlobalWallet] = useState(1000); 
-  
-  const [globalRole, setGlobalRole] = useState(null); 
-  const [showRoleModal, setShowRoleModal] = useState(false);
-  
-  const [selectedType, setSelectedType] = useState("");
-  const [desktopWindow, setDesktopWindow] = useState("desktop");
-
-  // New states for the physical letter animation modal
-  const [letterContent, setLetterContent] = useState("");
-  const [isLetterOpen, setIsLetterOpen] = useState(false);
-  const [isGeneratingLetter, setIsGeneratingLetter] = useState(false);
-
-  // New states for Piggy Chat logs per piggy instance
-  const [chatInput, setChatInput] = useState("");
-  const [isChatThinking, setIsChatThinking] = useState(false);
-
-  const handleStartLanding = () => setCurrentStep("type");
-
-  const handleSelectType = (type) => {
-    setSelectedType(type);
-    setCurrentStep("create");
+  const navigate = (view) => {
+    if (state.profile.role === "child" && !["home", "goals", "passbook", "letter", "chat"].includes(view)) return;
+    play();
+    setActiveView(view);
+    setShowMobileMore(false);
   };
 
-  const handleCreateComplete = (newPiggy) => {
-    setPiggies([...piggies, { ...newPiggy, chatHistory: [] }]);
-    setActivePiggyIndex(piggies.length);
-    setCurrentStep("dashboard");
-    setDesktopWindow("desktop");
+  const startSaving = () => {
+    play();
+    updateState((current) => ({ ...current, hasStarted: true }));
+    setStage("choose");
   };
 
-  const handleGoBackToType = () => {
-    setCurrentStep("type");
-    setDesktopWindow("desktop");
+  const createGoal = (goal) => {
+    play();
+    if (state.profile.role === "child") return;
+    const { generatedInvites = [], familyRosterAdditions = [], ...savedGoal } = goal;
+    updateState((current) => ({
+      ...current,
+      goals: [savedGoal, ...current.goals],
+      inviteCodes: [...(current.inviteCodes || []), ...generatedInvites],
+      familyRoster: [...(current.familyRoster || []), ...familyRosterAdditions],
+      pendingApprovals: current.pendingApprovals || [],
+    }));
+    setActiveGoalId(goal.id);
+    setStage("app");
+    setActiveView("dashboard");
   };
 
-  const handleAddWalletFunds = () => {
-    if (!globalRole) {
-      setShowRoleModal(true);
+  const openGoal = (goalId) => {
+    const candidate = state.goals.find((goal) => goal.id === goalId);
+    if (state.profile.role === "child" && candidate?.type !== "Family") return;
+    setActiveGoalId(goalId);
+    setActiveView("dashboard");
+  };
+
+  const roleLabel = ({
+    child: "Child",
+    member: "Member",
+    reviewer: "Reviewer",
+  })[state.profile.role] || "Parent";
+  const profileOptions = getDemoUserOptions(state, state.profile.role);
+
+  const setProfileUser = (id) => {
+    const user = profileOptions.find((option) => option.id === id);
+    if (!user) return;
+    updateState((current) => ({ ...current, profile: { ...current.profile, id: user.id, name: user.name } }));
+  };
+
+  const setRole = (role) => {
+    play();
+    updateState((current) => {
+      const options = getDemoUserOptions(current, role);
+      let selected = options.find((user) => user.name === current.profile.name);
+      if (role === "child" || role === "parent") selected = options[0] || selected;
+      if (role === "member") selected = options.find((user) => user.name !== current.profile.name) || selected || options[0];
+      if (role === "reviewer") {
+        const organizerNames = current.goals.filter((goal) => goal.type === "Community / Cause").map((goal) => goal.community?.organizer);
+        selected = options.find((user) => !organizerNames.includes(user.name)) || selected || options[0];
+      }
+      return selected
+        ? { ...current, profile: { ...current.profile, role, id: selected.id, name: selected.name } }
+        : { ...current, profile: { ...current.profile, role } };
+    });
+    if (role === "child") {
+      const familyGoal = state.goals.find((goal) => goal.type === "Family" && !goal.closed);
+      setActiveGoalId(familyGoal?.id || null);
+      setActiveView(familyGoal ? "dashboard" : "goals");
+    }
+  };
+
+  const addWalletFunds = (amount, reason = "") => {
+    const validation = validateDemoTransaction(state, { type: "fund", amount, reason });
+    if (!validation.valid) return { error: validation.error };
+    let transaction;
+    try {
+      transaction = makeTransaction({
+        state,
+        type: "fund",
+        amount,
+        description: `Added simulated wallet funds${reason.trim() ? ` · ${reason.trim()}` : ""}`,
+        user: state.profile.name,
+        userId: state.profile.id,
+        reason: reason.trim(),
+      });
+    } catch (error) {
+      return { error: error.message };
+    }
+    updateState((current) => ({
+      ...current,
+      walletBalance: current.walletBalance + amount,
+      transactions: appendTransaction(current, transaction),
+    }));
+    setCelebrationKey((key) => key + 1);
+    return { error: null };
+  };
+
+  const depositToGoal = (goalId, amount, reason = "") => {
+    const validation = validateDemoTransaction(state, { type: "deposit", amount, goalId, reason });
+    if (!validation.valid) return { error: validation.error };
+    const goal = state.goals.find((item) => item.id === goalId);
+    if (state.profile.role === "child" && goal?.type !== "Family") {
+      return { error: "Child demo profiles can only contribute to Family goals." };
+    }
+    let transaction;
+    try {
+      transaction = makeTransaction({
+        state,
+        type: "deposit",
+        amount,
+        description: `Goal contribution · Simulated Demo${reason.trim() ? ` · ${reason.trim()}` : ""}`,
+        user: state.profile.name,
+        userId: state.profile.id,
+        reason: reason.trim(),
+        goalId,
+      });
+    } catch (error) {
+      return { error: error.message };
+    }
+    updateState((current) => {
+      const isSolo = goal?.type === "Solo";
+      return {
+        ...current,
+        walletBalance: isSolo ? Math.max(0, current.walletBalance - amount) : current.walletBalance,
+        goals: current.goals.map((item) => item.id === goalId
+          ? { ...item, savedAmount: Math.min(item.goal, item.savedAmount + amount) }
+          : item),
+        transactions: appendTransaction(current, transaction),
+      };
+    });
+    setCelebrationKey((key) => key + 1);
+    return { error: null };
+  };
+
+  const communityDocumentsChecked = (goal) => goal.community?.verificationStatus === "Simulated Verified" &&
+    goal.community?.verificationDocuments?.length === 3 &&
+    goal.community.verificationDocuments.every((document) => document.checked && document.filename);
+
+  const enqueueWithdrawal = (goal, amount, { reason = "", closeGoal = false, approvalType } = {}) => {
+    if (!reason.trim()) return { error: "A reason note is required for every simulated withdrawal." };
+    if (Number(amount) > 50000 && !reason.trim()) return { error: "A reason note is required for high-value withdrawals." };
+    if (goal.type === "Community / Cause" && !reason.trim()) {
+      return { error: "A reason / note is required for a Community / Cause disbursement request." };
+    }
+    if (goal.type === "Community / Cause" && !communityDocumentsChecked(goal)) {
+      return { error: "Pending Verification · Complete the document checklist before requesting a disbursement." };
+    }
+    if (goal.type === "Community / Cause" && state.profile.name !== goal.community?.organizer) {
+      return { error: "Only the named organizer can request a Community / Cause disbursement." };
+    }
+    if (goal.type === "Friends" && !goal.members.includes(state.profile.name)) {
+      return { error: "Only a listed goal member can request a Friends withdrawal." };
+    }
+    if (state.pendingApprovals.some((item) => item.status === "pending" &&
+      item.type === approvalType && item.goalId === goal.id && item.requestedBy === state.profile.name &&
+      Number(item.amount) === Number(amount))) {
+      return { error: "An identical request is already waiting for approval." };
+    }
+    const approval = {
+      id: makeId("approval"),
+      type: approvalType,
+      goalId: goal.id,
+      goalName: goal.name,
+      amount,
+      reason: reason.trim(),
+      closeGoal,
+      requestedBy: state.profile.name,
+      requestedById: state.profile.id,
+      requestedRole: state.profile.role,
+      status: "pending",
+      createdAt: new Date().toISOString(),
+    };
+    updateState((current) => ({ ...current, pendingApprovals: [approval, ...(current.pendingApprovals || [])] }));
+    setShowApprovals(true);
+    return { pending: true, error: null };
+  };
+
+  const withdrawFromGoal = (goalId, amount, reason = "") => {
+    const goal = state.goals.find((item) => item.id === goalId);
+    if (!goal || (state.profile.role === "child" && goal.type !== "Family")) return { error: "This goal is not available to the active demo role." };
+    const validation = validateDemoTransaction(state, { type: "withdraw", amount, goalId, reason });
+    if (!validation.valid) return { error: validation.error };
+
+    if (goal.type === "Community / Cause") {
+      return enqueueWithdrawal(goal, amount, { reason, approvalType: "community_disbursement" });
+    }
+    if (goal.type === "Friends") return enqueueWithdrawal(goal, amount, { reason, approvalType: "friends_withdrawal" });
+    if (goal.type === "Family") {
+      return enqueueWithdrawal(goal, amount, { reason, approvalType: "family_withdrawal" });
+    }
+    return executeWithdrawal(goal, amount, { reason });
+  };
+
+  const executeWithdrawal = (goal, amount, { reason = "", closeGoal = false, requestedBy = state.profile.name, requestedById = state.profile.id } = {}) => {
+    let transaction;
+    try {
+      const reviewFlag = getAmlReviewFlag(state, {
+        type: "withdraw",
+        amount,
+        user: requestedBy,
+        userId: requestedById,
+        goalId: goal.id,
+      });
+      transaction = makeTransaction({
+        state,
+        type: "withdraw",
+        amount,
+        description: `${closeGoal ? "Closed goal" : "Withdrew from savings goal"} · Simulated Demo${reason ? ` · ${reason}` : ""}`,
+        user: requestedBy,
+        userId: requestedById,
+        goalId: goal.id,
+        reason: reason.trim(),
+        reviewFlag,
+      });
+    } catch (error) {
+      return { error: error.message };
+    }
+    updateState((current) => ({
+      ...current,
+      walletBalance: current.walletBalance + amount,
+      goals: current.goals.map((item) => item.id === goal.id
+        ? { ...item, savedAmount: Math.max(0, item.savedAmount - amount), ...(closeGoal ? { closed: true } : {}) }
+        : item),
+      transactions: appendTransaction(current, transaction),
+    }));
+    return { pending: false, error: null };
+  };
+
+  const closeGoal = (goal, reason = "") => {
+    if (state.profile.role === "child" && goal.type !== "Family") return { error: "Child demo profiles can only participate in Family goals." };
+    if (goal.savedAmount <= 0) {
+      updateState((current) => ({ ...current, goals: current.goals.map((item) => item.id === goal.id ? { ...item, closed: true } : item) }));
+      return { error: null };
+    }
+    if (goal.type === "Community / Cause") return enqueueWithdrawal(goal, goal.savedAmount, { reason, closeGoal: true, approvalType: "community_disbursement" });
+    if (goal.type === "Friends") return enqueueWithdrawal(goal, goal.savedAmount, { reason, closeGoal: true, approvalType: "friends_withdrawal" });
+    if (goal.type === "Family") return enqueueWithdrawal(goal, goal.savedAmount, { reason, closeGoal: true, approvalType: "family_withdrawal" });
+    return executeWithdrawal(goal, goal.savedAmount, { closeGoal: true, reason });
+  };
+
+  const generateInvite = (goalId, inviteRole, memberName = "") => {
+    const goal = state.goals.find((item) => item.id === goalId);
+    if (!goal) return { error: "Choose an existing goal first." };
+    if (state.profile.role === "child") return { error: "Child demo profiles cannot generate Goal Invite Codes." };
+    if (goal.type === "Family" && state.profile.role !== "parent") return { error: "Only a Parent can invite a child to a Family goal." };
+    if (goal.type === "Community / Cause" &&
+      state.profile.name !== goal.community?.organizer &&
+      !goal.community?.admins?.includes(state.profile.name)) {
+      return { error: "Only the organizer or a designated admin can issue a Community / Cause trustee code." };
+    }
+    if (goal.type === "Community / Cause" && (goal.community.admins || []).length >= 3) {
+      return { error: "This Community / Cause already has the maximum of three designated admins." };
+    }
+    if (goal.type === "Family" && !memberName.trim()) return { error: "Enter the child name before generating a code." };
+
+    try {
+      const invite = createGoalInviteCode({
+        goalId,
+        goalType: goal.type,
+        role: inviteRole,
+        createdBy: state.profile.name,
+      });
+      const child = goal.type === "Family" ? {
+        id: makeId("child"),
+        name: memberName.trim(),
+        role: "child",
+        demoId: `DEMO-CHILD-${makeId().slice(-6).toUpperCase()}`,
+        status: "invited",
+      } : null;
+      updateState((current) => ({
+        ...current,
+        inviteCodes: [...current.inviteCodes, invite],
+        familyRoster: child ? [...current.familyRoster, child] : current.familyRoster,
+        goals: current.goals.map((item) => item.id === goalId && child
+          ? { ...item, memberRecords: [...(item.memberRecords || []), child] }
+          : item),
+        pendingApprovals: current.pendingApprovals,
+      }));
+      return { code: invite.code };
+    } catch (error) {
+      return { error: error.message };
+    }
+  };
+
+  const revokeInvite = (inviteId) => {
+    const invite = state.inviteCodes.find((item) => item.id === inviteId);
+    const goal = state.goals.find((item) => item.id === invite?.goalId);
+    const permitted = goal?.type === "Family"
+      ? state.profile.role === "parent"
+      : goal?.type === "Community / Cause"
+        ? state.profile.name === goal.community?.organizer || goal.community?.admins?.includes(state.profile.name)
+        : ["member", "parent"].includes(state.profile.role);
+    if (!permitted) return { error: "The active demo role cannot revoke this code." };
+    const result = revokeGoalInvite(state, inviteId);
+    if (!result.error) updateState(result.state);
+    return { error: result.error };
+  };
+
+  const redeemInvite = (rawCode, memberName) => {
+    const invite = state.inviteCodes.find((item) => item.code === String(rawCode || "").trim().toUpperCase());
+    if (state.profile.role === "child" && invite?.goalType !== "Family") {
+      return { error: "Child demo profiles can only join Family goals." };
+    }
+    const redeemingName = state.profile.role === "child" ? state.profile.name : memberName || state.profile.name;
+    const result = redeemGoalInvite(state, rawCode, redeemingName);
+    if (result.state !== state) updateState(result.state);
+    return { error: result.error };
+  };
+
+  const updateCommunityDocument = (goalId, documentId, changes) => {
+    updateState((current) => ({
+      ...current,
+      goals: current.goals.map((goal) => goal.id === goalId && goal.community
+        ? {
+          ...goal,
+          community: {
+            ...goal.community,
+            verificationDocuments: goal.community.verificationDocuments.map((document) =>
+              document.id === documentId ? { ...document, ...changes } : document),
+          },
+        }
+        : goal),
+    }));
+  };
+
+  const markCommunityVerified = (goalId) => {
+    const goal = state.goals.find((item) => item.id === goalId);
+    if (!goal || goal.community?.verificationDocuments?.length !== 3 ||
+      !goal.community.verificationDocuments.every((document) => document.checked && document.filename)) {
+      return { error: "Complete all three filename checkboxes before marking this goal Simulated Verified." };
+    }
+    if (state.profile.name !== goal.community.organizer &&
+      !goal.community.admins.includes(state.profile.name)) {
+      return { error: "Only the organizer or a designated admin can update this demo verification status." };
+    }
+    updateState((current) => ({
+      ...current,
+      goals: current.goals.map((item) => item.id === goalId
+        ? { ...item, community: { ...item.community, verificationStatus: "Simulated Verified" } }
+        : item),
+    }));
+    return { error: null };
+  };
+
+  const resolveApproval = (approvalId, approved) => {
+    const approval = state.pendingApprovals.find((item) => item.id === approvalId);
+    if (!approval || approval.status !== "pending") return;
+    const goal = state.goals.find((item) => item.id === approval.goalId);
+    if (approval.type === "member_join") {
+      const roleAllowed = goal?.type === "Family"
+        ? state.profile.role === "parent"
+        : goal?.type === "Friends"
+          ? ["member", "parent"].includes(state.profile.role) && goal.members.includes(state.profile.name)
+          : state.profile.role === "reviewer" && goal?.community?.admins?.includes(state.profile.name);
+      if (!roleAllowed) {
+        setApprovalNotice("A different eligible demo group member or designated admin must review this join request.");
+        return;
+      }
+      if (approved && goal?.type === "Community / Cause" &&
+        approval.member.role === "trustee" && (goal.community.admins || []).length >= 3) {
+        setApprovalNotice("This Community / Cause already has the maximum of three designated admins.");
+        return;
+      }
+      updateState((current) => ({
+        ...current,
+        pendingApprovals: current.pendingApprovals.map((item) => item.id === approvalId ? { ...item, status: approved ? "accepted" : "declined", resolvedAt: new Date().toISOString() } : item),
+        goals: current.goals.map((item) => item.id === approval.goalId
+          ? {
+            ...item,
+            memberRecords: (item.memberRecords || []).map((member) => member.id === approval.member.id ? { ...member, status: approved ? "accepted" : "declined" } : member),
+            members: approved && !item.members.includes(approval.member.name) ? [...item.members, approval.member.name] : item.members,
+            ...(approved && item.type === "Community / Cause" && approval.member.role === "trustee"
+              ? { community: { ...item.community, admins: [...(item.community.admins || []), approval.member.name] } }
+              : {}),
+          }
+          : item),
+        familyRoster: current.familyRoster.map((member) => member.id === approval.member.id ? { ...member, status: approved ? "accepted" : "declined" } : member),
+      }));
       return;
     }
-    if (globalRole === "child") {
-      alert("🔒 Access Denied!\nChildren cannot inject funds directly. Parent authentication or approval required.");
+    const roleAllowed = approval.type === "family_withdrawal"
+      ? approval.requestedRole === "child"
+        ? state.profile.role === "parent"
+        : ["member", "parent"].includes(state.profile.role) &&
+          goal?.members.includes(state.profile.name) && state.profile.id !== approval.requestedById
+      : approval.type === "friends_withdrawal"
+        ? ["member", "parent"].includes(state.profile.role) && goal?.members.includes(state.profile.name) && state.profile.id !== approval.requestedById
+        : approval.type === "community_disbursement"
+          ? state.profile.role === "reviewer" && goal?.community?.admins?.includes(state.profile.name) &&
+            state.profile.id !== approval.requestedById && communityDocumentsChecked(goal)
+          : false;
+    if (!roleAllowed) {
+      setApprovalNotice(approval.type === "community_disbursement"
+        ? "A different demo profile must act as Reviewer for dual control."
+        : "This demo role cannot resolve this request.");
       return;
     }
-    setGlobalWallet(globalWallet + 500);
-  };
-
-  const selectInitialRole = (role) => {
-    setGlobalRole(role);
-    setShowRoleModal(false);
-    if (role === "parent") {
-      setGlobalWallet(globalWallet + 500);
-    } else {
-      alert("🧸 Welcome! As a Child profile, your wallet features are restricted until authorized by a parent.");
+    let approvalSignatures = [...new Map((approval.approvals || []).map((signature) => [signature.userId, signature])).values()];
+    if (approval.type === "community_disbursement" && approved) {
+      if (approvalSignatures.some((item) => item.userId === state.profile.id)) {
+        setApprovalNotice("Each designated admin can approve this disbursement only once.");
+        return;
+      }
+      approvalSignatures = [...approvalSignatures, {
+        userId: state.profile.id,
+        name: state.profile.name,
+        approvedAt: new Date().toISOString(),
+      }];
+      if (approvalSignatures.length < 2) {
+        updateState((current) => ({
+          ...current,
+          pendingApprovals: current.pendingApprovals.map((item) => item.id === approvalId
+            ? { ...item, approvals: approvalSignatures }
+            : item),
+        }));
+        setApprovalNotice("1 of 2 distinct admin approvals recorded. Switch to another designated admin to complete the request.");
+        return;
+      }
     }
+    let transaction = null;
+    if (approved && goal) {
+      const validation = validateDemoTransaction(state, {
+        type: "withdraw",
+        amount: approval.amount,
+        goalId: approval.goalId,
+        reason: approval.reason,
+      });
+      if (!validation.valid) {
+        setApprovalNotice(validation.error);
+        return;
+      }
+      try {
+        const reviewFlag = getAmlReviewFlag(state, {
+          type: "withdraw",
+          amount: approval.amount,
+          user: approval.requestedBy,
+          userId: approval.requestedById,
+          goalId: approval.goalId,
+        });
+        transaction = makeTransaction({
+          state,
+          type: "withdraw",
+          amount: approval.amount,
+          description: `${approval.type === "community_disbursement" ? "Multi-admin-approved disbursement" : "Approved group withdrawal"} · Simulated Demo${approval.reason ? ` · ${approval.reason}` : ""}`,
+          user: approval.requestedBy,
+          userId: approval.requestedById,
+          goalId: approval.goalId,
+          reason: approval.reason,
+          reviewFlag,
+        });
+      } catch (error) {
+        setApprovalNotice(error.message);
+        return;
+      }
+    }
+
+    updateState((current) => {
+      const nextApprovals = current.pendingApprovals.map((item) => item.id === approvalId
+        ? {
+          ...item,
+          status: approved ? "approved" : "declined",
+          resolvedAt: new Date().toISOString(),
+          reviewedBy: approval.type === "community_disbursement"
+            ? approvalSignatures.map((signature) => signature.name)
+            : current.profile.name,
+          approvals: approval.type === "community_disbursement" ? approvalSignatures : item.approvals,
+        }
+        : item);
+      if (!approved) return { ...current, pendingApprovals: nextApprovals };
+
+      return {
+        ...current,
+        pendingApprovals: nextApprovals,
+        walletBalance: current.walletBalance + approval.amount,
+        goals: current.goals.map((item) => item.id === approval.goalId
+          ? { ...item, savedAmount: Math.max(0, item.savedAmount - approval.amount), ...(approval.closeGoal ? { closed: true } : {}) }
+          : item),
+        transactions: appendTransaction(current, transaction),
+      };
+    });
   };
 
-  if (currentStep === "landing") return <LandingPage onStart={withSound(handleStartLanding)} />;
-  if (currentStep === "type") return <ChooseType onSelectType={withSound(handleSelectType)} />;
-  
-  if (currentStep === "create") {
+  const resetAll = () => {
+    const reset = resetDemoState();
+    setState(reset);
+    setActiveView("home");
+    setActiveGoalId(reset.goals[0]?.id || null);
+    setShowReset(false);
+  };
+
+  const extendGoalDeadline = (goalId, date) => {
+    if (!isValidGoalDate(date)) return { error: "Choose today or a future date for this simulated goal." };
+    if (!state.goals.some((goal) => goal.id === goalId)) return { error: "That savings goal is no longer available." };
+    updateState((current) => ({
+      ...current,
+      goals: current.goals.map((goal) => goal.id === goalId ? { ...goal, date } : goal),
+    }));
+    return { error: null };
+  };
+
+  if (stage === "landing") {
+    return <LandingPage state={state} onStart={startSaving} />;
+  }
+
+  if (stage === "choose") {
     return (
-      <CreatePiggy
-        setPiggy={handleCreateComplete}
-        piggyType={selectedType}
-        globalRole={globalRole}
-        setGlobalRole={setGlobalRole}
-        playClick={playClick}
+      <ChooseType
+        allowedTypes={state.profile.role === "child" ? [] : null}
+        onBack={() => setStage("app")}
+        onSelectType={(type) => {
+          if (state.profile.role === "child") return;
+          play();
+          setSelectedType(type);
+          setStage("create");
+        }}
       />
     );
   }
 
-  const activePiggy = activePiggyIndex !== null ? piggies[activePiggyIndex] : null;
+  if (stage === "create") {
+    return (
+      <CreatePiggy
+        piggyType={selectedType}
+        role={roleLabel}
+        profileName={state.profile.name}
+        friendGroups={state.friendGroups}
+        familyRoster={state.familyRoster}
+        onBack={() => setStage("choose")}
+        onCreate={createGoal}
+      />
+    );
+  }
 
-  // Handler for standalone chat window triggers
-  const handleSendChatMessage = async () => {
-    if (!chatInput.trim() || !activePiggy) return;
-    if (typeof playClick === "function") playClick();
-
-    const userMessage = chatInput.trim();
-    setChatInput("");
-    setIsChatThinking(true);
-
-    // 1. Instantly append the user's message using functional state updates
-    setPiggies((prevPiggies) => {
-      const copy = [...prevPiggies];
-      const target = { ...copy[activePiggyIndex] };
-      target.chatHistory = [...(target.chatHistory || []), { sender: "user", text: userMessage }];
-      copy[activePiggyIndex] = target;
-      return copy;
-    });
-
-    try {
-      // 🌐 FIXED: Removed dynamic import block
-      const answer = await askPiggyAnything(piggies[activePiggyIndex], userMessage);
-      
-      // 2. Append Piggy's reply using functional state updates
-      setPiggies((prevPiggies) => {
-        const copy = [...prevPiggies];
-        const target = { ...copy[activePiggyIndex] };
-        target.chatHistory = [...(target.chatHistory || []), { sender: "piggy", text: answer }];
-        copy[activePiggyIndex] = target;
-        return copy;
-      });
-    } catch (err) {
-      console.error("AI Communication Error:", err);
-      
-      // Fallback message update on failure
-      setPiggies((prevPiggies) => {
-        const copy = [...prevPiggies];
-        const target = { ...copy[activePiggyIndex] };
-        target.chatHistory = [...(target.chatHistory || []), { sender: "piggy", text: "Oink! Connection lost. Try again! 🔌" }];
-        copy[activePiggyIndex] = target;
-        return copy;
-      });
-    } finally {
-      setIsChatThinking(false);
+  const activeGoal = state.goals.find((goal) => goal.id === activeGoalId) || state.goals[0] || null;
+  const pending = state.pendingApprovals.filter((item) => item.status === "pending");
+  const isChild = state.profile.role === "child";
+  const visibleGoals = isChild ? state.goals.filter((goal) => goal.type === "Family") : state.goals;
+  const visibleGoalIds = new Set(visibleGoals.map((goal) => goal.id));
+  const scopedState = isChild
+    ? {
+      ...state,
+      goals: visibleGoals,
+      transactions: state.transactions.filter((transaction) => visibleGoalIds.has(transaction.goalId)),
+      walletBalance: 0,
     }
+    : state;
+  const accessiblePrimaryNav = isChild
+    ? primaryNav.filter((item) => ["home", "goals", "passbook"].includes(item.id))
+    : primaryNav;
+  const accessibleMoreNav = isChild
+    ? moreNav.filter((item) => ["letter", "chat"].includes(item.id))
+    : moreNav;
+  const currentGoal = visibleGoals.find((goal) => goal.id === activeGoalId) || visibleGoals[0] || null;
+
+  const canResolveApproval = (approval) => {
+    const approvalGoal = state.goals.find((goal) => goal.id === approval.goalId);
+    if (approval.type === "member_join") {
+      if (approvalGoal?.type === "Family") return state.profile.role === "parent";
+      if (approvalGoal?.type === "Friends") return ["member", "parent"].includes(state.profile.role) &&
+        approvalGoal.members.includes(state.profile.name);
+      return state.profile.role === "reviewer" && approvalGoal?.community?.admins?.includes(state.profile.name);
+    }
+    if (approval.type === "family_withdrawal") {
+      if (approval.requestedRole === "child") return state.profile.role === "parent";
+      return ["member", "parent"].includes(state.profile.role) && approvalGoal?.members.includes(state.profile.name) &&
+        state.profile.id !== approval.requestedById;
+    }
+    if (approval.type === "friends_withdrawal") return ["member", "parent"].includes(state.profile.role) &&
+      approvalGoal?.members.includes(state.profile.name) && state.profile.id !== approval.requestedById;
+    return approval.type === "community_disbursement" && state.profile.role === "reviewer" &&
+      approvalGoal?.community?.admins?.includes(state.profile.name) &&
+      state.profile.id !== approval.requestedById && communityDocumentsChecked(approvalGoal);
   };
 
   return (
-    <div className="desktop-environment">
-      {/* 🖥️ DESKTOP SHORTCUTS */}
-      <div className="icons">
-        <div className={`icon ${desktopWindow === "my-piggy-list" ? "active-shortcut" : ""}`} onClick={withSound(() => setDesktopWindow("my-piggy-list"))}>
-          <img src={pigicon} alt="My Piggy" className="desktop-icon-img" />
-          <span>My Piggy</span>
-        </div>
-        <div className={`icon ${desktopWindow === "passbook" ? "active-shortcut" : ""}`} onClick={withSound(() => setDesktopWindow("passbook"))}>
-          <img src={passbookicon} alt="Passbook" className="desktop-icon-img" />
-          <span>Passbook</span>
-        </div>
-        <div className={`icon ${desktopWindow === "letters" ? "active-shortcut" : ""}`} onClick={withSound(() => setDesktopWindow("letters"))}>
-          <img src={lettericon} alt="Letters" className="desktop-icon-img" />
-          <span>Letters</span>
-        </div>
-      </div>
-
-      {/* Wallet Monitor Panel */}
-      <div className="wallet-monitor">
-        👛 Wallet
-        <br />
-        ₹{globalWallet}
-        <button className="wallet-add-btn" onClick={withSound(handleAddWalletFunds)} style={{ display: "block", marginTop: "5px" }}>
-          {globalRole === "child" ? "🔒 Locked" : "+ ₹500"}
+    <div className="app-shell">
+      <aside className="desktop-dock" aria-label="Primary navigation">
+        <button type="button" className="dock-brand" onClick={() => navigate("home")} aria-label="PiggyLedger home">
+          <span>P</span>
+          <strong>PiggyLedger</strong>
         </button>
-        {globalRole && (
-          <span style={{ fontSize: "0.9rem", opacity: 0.8, display: "block", marginTop: "3px" }}>
-            Profile: {globalRole === "parent" ? "Adult 👑" : "Child 🧸"}
-          </span>
-        )}
+        <nav>
+          {accessiblePrimaryNav.map((item) => (
+            <button type="button" key={item.id} className={activeView === item.id ? "active" : ""} onClick={() => navigate(item.id)}>
+              <span aria-hidden="true">{item.icon}</span><strong>{item.label}</strong>
+            </button>
+          ))}
+          <p className="dock-label">More</p>
+          {accessibleMoreNav.map((item) => (
+            <button type="button" key={item.id} className={activeView === item.id ? "active" : ""} onClick={() => navigate(item.id)}>
+              <span aria-hidden="true">{item.icon}</span><strong>{item.label}</strong>
+            </button>
+          ))}
+        </nav>
+        <button type="button" className="approvals-dock" onClick={() => setShowApprovals(true)}>
+          <span>Pending approvals</span><strong>{pending.length}</strong>
+        </button>
+      </aside>
+
+      <div className="app-main">
+        <header className="app-topbar">
+          <div className="mobile-brand">PiggyLedger <span>Demo</span></div>
+          <div className="topbar-demo"><span aria-hidden="true">●</span> Simulated Demo</div>
+          <label className="role-switcher">
+            <span>Role</span>
+            <select value={roleLabel} onChange={(event) => setRole(event.target.value.toLowerCase())}>
+              <option>Parent</option>
+              <option>Child</option>
+              <option>Member</option>
+              <option>Reviewer</option>
+            </select>
+          </label>
+          <label className="user-switcher">
+            <span>Demo user</span>
+            <select value={state.profile.id} onChange={(event) => setProfileUser(event.target.value)}>
+              {profileOptions.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}
+            </select>
+          </label>
+          <button
+            type="button"
+            className={`sound-toggle ${state.profile.soundEnabled ? "enabled" : ""}`}
+            onClick={() => updateState((current) => ({ ...current, profile: { ...current.profile, soundEnabled: !current.profile.soundEnabled } }))}
+            aria-label={state.profile.soundEnabled ? "Mute sound" : "Enable sound"}
+          >
+            {state.profile.soundEnabled ? "♪" : "×"}
+          </button>
+        </header>
+
+        <main className="app-content">
+          {activeView === "home" && (
+            <HomeView state={scopedState} role={roleLabel} activeGoal={currentGoal} celebrationKey={celebrationKey} onOpenGoals={() => navigate("goals")} onOpenGoal={openGoal} onOpenLetter={() => navigate("letter")} />
+          )}
+          {activeView === "goals" && (
+            <GoalsView
+              state={scopedState}
+              role={roleLabel}
+              onCreate={() => { if (!isChild) setStage("choose"); }}
+              onOpenGoal={openGoal}
+              onExtendDeadline={extendGoalDeadline}
+              onCloseGoal={closeGoal}
+              onRedeemInvite={redeemInvite}
+            />
+          )}
+          {activeView === "dashboard" && currentGoal && (
+            <div className="demo-view">
+              <PageHeader
+                eyebrow="Savings goal"
+                title={currentGoal.name}
+                description={`${currentGoal.type} mode · ${currentGoal.members?.length || 1} sample ${currentGoal.members?.length === 1 ? "member" : "members"} · Simulated Demo`}
+                action={<button type="button" className="demo-secondary" onClick={() => navigate("goals")}>All goals</button>}
+              />
+              <Dashboard
+                state={scopedState}
+                goal={currentGoal}
+                role={roleLabel}
+                onDeposit={depositToGoal}
+                onWithdraw={withdrawFromGoal}
+                onOpenPassbook={() => navigate("passbook")}
+                onExtendDeadline={extendGoalDeadline}
+                onCloseGoal={closeGoal}
+                onGenerateInvite={generateInvite}
+                onRevokeInvite={revokeInvite}
+                onUpdateCommunityDocument={updateCommunityDocument}
+                onVerifyCommunity={markCommunityVerified}
+                celebrationKey={celebrationKey}
+              />
+            </div>
+          )}
+          {!isChild && activeView === "wallet" && <WalletView state={state} onUpdateWallet={addWalletFunds} activeGoal={activeGoal} celebrationKey={celebrationKey} />}
+          {activeView === "passbook" && <PassbookView state={scopedState} onOpenWallet={!isChild ? () => navigate("wallet") : null} />}
+          {!isChild && activeView === "simulator" && <div className="demo-view"><PageHeader eyebrow="What-if" title="Savings simulator" description="Compare pacing without changing any balances." /><SavingsSimulator goals={state.goals} transactions={state.transactions} /></div>}
+          {!isChild && activeView === "achievements" && <div className="demo-view"><PageHeader eyebrow="Milestones" title="Achievements" description="Unlocked only by real state in this demo." /><AchievementsView state={state} /></div>}
+          {!isChild && activeView === "wrapped" && (
+            <PiggyWrappedView
+              state={state}
+              soundEnabled={state.profile.soundEnabled}
+              onMarkWrappedSeen={(key) => updateState((current) => ({
+                ...current,
+                seenWrappedKeys: [...new Set([...(current.seenWrappedKeys || []), key])],
+              }))}
+            />
+          )}
+          {activeView === "letter" && (
+            <PiggyLetterView
+              state={scopedState}
+              goal={currentGoal}
+              onSaveLetter={(letter) => updateState((current) => ({
+                ...current,
+                letters: [letter, ...current.letters.filter((item) => item.id !== letter.id)],
+              }))}
+            />
+          )}
+          {activeView === "chat" && (
+            <AskPiggyView
+              state={scopedState}
+              goal={currentGoal}
+              onUpdateChat={(goalId, messages) => updateState((current) => ({
+                ...current,
+                chats: { ...current.chats, [goalId]: messages },
+              }))}
+            />
+          )}
+          {!isChild && activeView === "settings" && (
+            <SettingsView
+              state={state}
+              onNameChange={(name) => updateState((current) => ({ ...current, profile: { ...current.profile, name } }))}
+              onSoundToggle={() => updateState((current) => ({ ...current, profile: { ...current.profile, soundEnabled: !current.profile.soundEnabled } }))}
+              onReset={() => setShowReset(true)}
+            />
+          )}
+        </main>
       </div>
 
-      {/* ROLE MODAL BOX */}
-      {showRoleModal && (
-        <div className="retro-modal-overlay" style={{ position: "fixed", top: 0, left: 0, width: "100vw", height: "100vh", backgroundColor: "rgba(0,0,0,0.4)", display: "flex", justifyContent: "center", alignItems: "center", zIndex: 9999 }}>
-          <div className="retro-window-popup window-entry-bounce" style={{ position: "static", width: "360px", transform: "none" }}>
-            <div className="window-titlebar">
-              <span className="titlebar-text">SecurityCheckpoint.exe</span>
-              <div className="titlebar-controls" onClick={() => setShowRoleModal(false)}>×</div>
-            </div>
-            <div className="window-body-content" style={{ textAlign: "center", padding: "20px" }}>
-              <h2 style={{ fontSize: "1.8rem", margin: "0 0 10px 0" }}>Who Are You?</h2>
-              <p style={{ fontSize: "1.2rem", marginBottom: "20px" }}>Identify your identity profile role to process funds:</p>
-              <div style={{ display: "flex", gap: "12px" }}>
-                <button className="popup-primary-btn" style={{ flex: 1, padding: "12px" }} onClick={withSound(() => selectInitialRole("parent"))}>Adult 👑</button>
-                <button className="popup-secondary-btn" style={{ flex: 1, padding: "12px", background: "#f1a7b4" }} onClick={withSound(() => selectInitialRole("child"))}>Child 🧸</button>
-              </div>
-            </div>
+      <nav className="mobile-nav" aria-label="Mobile navigation">
+        {accessiblePrimaryNav.slice(0, 4).map((item) => (
+          <button type="button" key={item.id} className={activeView === item.id ? "active" : ""} onClick={() => navigate(item.id)}>
+            <span aria-hidden="true">{item.icon}</span><small>{item.label}</small>
+          </button>
+        ))}
+        <button type="button" className={showMobileMore ? "active" : ""} onClick={() => setShowMobileMore(true)}>
+          <span aria-hidden="true">···</span><small>More</small>
+        </button>
+      </nav>
+
+      {showMobileMore && (
+        <Modal title="More" onClose={() => setShowMobileMore(false)} className="mobile-more-modal">
+          <div className="mobile-more-grid">
+            {accessibleMoreNav.map((item) => (
+              <button type="button" key={item.id} onClick={() => navigate(item.id)}><span>{item.icon}</span>{item.label}</button>
+            ))}
           </div>
-        </div>
+        </Modal>
       )}
 
-      {/* 🎛️ DASHBOARD VIEW */}
-      {desktopWindow === "desktop" && activePiggy && (
-        <div className="retro-window-popup window-entry-bounce">
-          <div className="window-titlebar">
-            <span className="titlebar-text">{activePiggy.name}.exe</span>
-            <div className="titlebar-controls" onClick={withSound(() => setDesktopWindow("my-piggy-list"))}>×</div>
+      {showReset && (
+        <Modal title="Reset demo data?" onClose={() => setShowReset(false)}>
+          <p>This will replace goals, balances, approvals, letters, chat, and activity with the original sample data.</p>
+          <div className="modal-actions">
+            <button type="button" className="demo-secondary" onClick={() => setShowReset(false)}>Keep data</button>
+            <button type="button" className="danger-button" onClick={resetAll}>Reset data</button>
           </div>
-          <div className="window-body-content">
-            <Dashboard
-              piggy={activePiggy}
-              globalRole={globalRole}
-              globalWallet={globalWallet}
-              setGlobalWallet={setGlobalWallet}
-              playClick={playClick}
-              onOpenLettersWindow={() => setDesktopWindow("letters")}
-              onOpenChatWindow={() => setDesktopWindow("piggy-chat")}
-              onUpdatePiggy={(updatedData) => {
-                const updatedList = [...piggies];
-                updatedList[activePiggyIndex] = updatedData;
-                setPiggies(updatedList);
-              }}
-            />
-          </div>
-        </div>
+        </Modal>
       )}
 
-      {/* MY PIGGY LIST WINDOW */}
-      {desktopWindow === "my-piggy-list" && (
-        <div className="retro-window-popup window-entry-bounce">
-          <div className="window-titlebar">
-            <span className="titlebar-text">MyPiggyList.exe</span>
-            <div className="titlebar-controls" onClick={withSound(() => setDesktopWindow("desktop"))}>×</div>
-          </div>
-          <div className="window-body-content">
-            <h1>Active Passbooks</h1>
-            <div className="popup-list-container">
-              {piggies.length === 0 && <p className="empty-notice">No active saving workspaces.</p>}
-              {piggies.map((p, idx) => (
-                <button key={idx} onClick={withSound(() => { setActivePiggyIndex(idx); setSelectedType(p.type); setDesktopWindow("desktop"); })} className="popup-list-btn">
-                  🐷 {p.name} ({p.type}) — ₹{p.savedAmount} / ₹{p.goal}
-                </button>
-              ))}
-            </div>
-            <div className="popup-actions">
-              <button onClick={withSound(handleGoBackToType)} className="popup-primary-btn">➕ Create New Goal</button>
-              <button onClick={withSound(() => setDesktopWindow("desktop"))} className="popup-secondary-btn">Close</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 📒 PASSBOOK LOG WINDOW */}
-      {desktopWindow === "passbook" && (
-        <div className="retro-window-popup window-entry-bounce">
-          <div className="window-titlebar">
-            <span className="titlebar-text">PassbookLogs.sys</span>
-            <div className="titlebar-controls" onClick={withSound(() => setDesktopWindow("desktop"))}>×</div>
-          </div>
-          <div className="window-body-content">
-            <h1>Transaction Passbook</h1>
-            <div style={{ marginBottom: "15px", textAlign: "left" }}>
-              <label style={{ fontWeight: "bold", fontSize: "0.9rem", display: "block", marginBottom: "4px" }}>📒 Select Passbook Account Sheet:</label>
-              <select style={{ width: "100%", padding: "6px", border: "2px solid #1e1e1e", borderRadius: "4px" }} value={activePiggyIndex !== null ? activePiggyIndex : ""} onChange={(e) => setActivePiggyIndex(Number(e.target.value))}>
-                {piggies.map((p, idx) => <option key={idx} value={idx}>🐷 {p.name} ({p.type})</option>)}
-              </select>
-            </div>
-            {(!activePiggy || !activePiggy.logs || activePiggy.logs.length === 0) ? (
-              <p className="empty-notice">No transactions logged yet.</p>
-            ) : (
-              <div style={{ maxHeight: "220px", overflowY: "auto", textAlign: "left", background: "#fff", border: "2px solid #1e1e1e", padding: "8px", borderRadius: "6px" }}>
-                {activePiggy.logs.map((log, i) => (
-                  <div key={i} className="ledger-log-row" style={{ borderBottom: "1px dashed #ccc", padding: "6px 0" }}>
-                    <strong>[{log.timestamp}]</strong> <span className="user-tag" style={{ color: "#ff8fa3", fontWeight: "bold" }}>{log.user}:</span>{" "}
-                    {log.type === "deposit" ? "🪙 Added" : "🔓 Requested"}{" "}
-                    <span className="pink-text" style={{ fontWeight: "bold" }}>₹{log.amount}</span>
-                    <div style={{ fontStyle: "italic", fontSize: "0.85rem", opacity: 0.7, marginLeft: "12px" }}>↳ "{log.note || "No memo note"}"</div>
-                  </div>
-                ))}
-              </div>
-            )}
-            <button onClick={withSound(() => setDesktopWindow("desktop"))} className="popup-close-block-btn" style={{ marginTop: "12px" }}>Back to Desktop</button>
-          </div>
-        </div>
-      )}
-
-      {/* ✉️ AI LETTERS MAILBOX WINDOW */}
-      {desktopWindow === "letters" && (
-        <div className={`retro-window-popup window-entry-bounce ${isLetterOpen || isGeneratingLetter ? "mailbox-darkened" : ""}`}>
-          <div className="window-titlebar">
-            <span className="titlebar-text">AI_Letters.txt</span>
-            <div className="titlebar-controls" onClick={withSound(() => setDesktopWindow("desktop"))}>×</div>
-          </div>
-          <div className="window-body-content" style={{ background: "#fcf8f2" }}>
-            <h1 style={{ margin: "0 0 5px 0" }}>📬 Post Office Mailbox</h1>
-            <p style={{ fontSize: "0.9rem", margin: "0 0 15px 0", opacity: 0.8 }}>Choose a target workspace profile from the directory to dispatch operations:</p>
-
-            {piggies.length === 0 ? (
-              <p className="empty-notice">No active saving targets found. Create a workspace piggy first!</p>
-            ) : (
+      {showApprovals && (
+        <Modal title="Pending approvals" onClose={() => setShowApprovals(false)} className="approval-modal">
+          {approvalNotice && <p className="approval-notice" role="alert">{approvalNotice}</p>}
+          {pending.length ? pending.map((approval) => (
+            <article className="approval-item" key={approval.id}>
               <div>
-                <div style={{ textAlign: "left", marginBottom: "15px", background: "#fff", padding: "10px", border: "2px solid #1e1e1e", borderRadius: "8px" }}>
-                  <label style={{ fontWeight: "bold", display: "block", marginBottom: "5px", fontSize: "0.9rem" }}>🎯 Target Goal File Registry:</label>
-                  <select
-                    style={{ width: "100%", padding: "8px", border: "2px solid #1e1e1e", borderRadius: "4px" }}
-                    value={activePiggyIndex !== null ? activePiggyIndex : 0}
-                    onChange={(e) => setActivePiggyIndex(Number(e.target.value))}
-                  >
-                    <optgroup label="⏳ Ongoing Goals">
-                      {piggies.map((p, idx) => (p.savedAmount || 0) < p.goal ? (
-                        <option key={idx} value={idx}>⏳ {p.name} ({Math.round(((p.savedAmount || 0) / p.goal) * 100)}%)</option>
-                      ) : null)}
-                    </optgroup>
-                    <optgroup label="🎉 Completed Goals">
-                      {piggies.map((p, idx) => (p.savedAmount || 0) >= p.goal ? (
-                        <option key={idx} value={idx}>🏆 {p.name} (100% Smashed!)</option>
-                      ) : null)}
-                    </optgroup>
-                  </select>
-                </div>
-
-                {/* 📬 Action Button 1: Generate Letter Summary */}
-                <button 
-                  className="popup-primary-btn"
-                  style={{ width: "100%", padding: "12px", background: "#fbc02d", color: "#1e1e1e", fontWeight: "bold", marginBottom: "10px", cursor: "pointer", border: "2px solid #1e1e1e" }}
-                  disabled={isGeneratingLetter}
-                  onClick={withSound(async () => {
-                    const selection = piggies[activePiggyIndex];
-                    if (!selection) return;
-
-                    setIsGeneratingLetter(true);
-                    // 🌐 FIXED: Removed dynamic import block
-                    const letterResult = await fetchPiggyLetter(selection);
-                    
-                    setLetterContent(letterResult);
-                    setIsGeneratingLetter(false);
-                    setIsLetterOpen(true);
-                  })}
-                >
-                  {isGeneratingLetter ? "🕒 Sorting Secure Mailbags..." : `📬 Generate AI Progress Summary`}
-                </button>
-
-                {/* 💬 Action Button 2: Launch Messenger App Window */}
-                <button 
-                  className="popup-primary-btn"
-                  style={{ width: "100%", padding: "12px", background: "#4caf50", color: "white", fontWeight: "bold", marginBottom: "15px", cursor: "pointer", border: "2px solid #1e1e1e" }}
-                  onClick={withSound(() => setDesktopWindow("piggy-chat"))}
-                >
-                  💬 Ask Piggy (Open PiggyChat.txt)
-                </button>
+                <strong>{approval.type === "member_join" ? "Join request" : approval.type === "community_disbursement" ? "Pending Community Disbursement" : "Pending withdrawal"}</strong>
+                <span>{approval.goalName} · {approval.requestedBy}{approval.amount ? ` · ₹${approval.amount}` : ""}</span>
+                {approval.reason && <span>Reason: {approval.reason}</span>}
+                {approval.type === "community_disbursement" && (
+                  <span>Admin approvals: {approval.approvals?.length || 0}/2{approval.approvals?.length ? ` · ${approval.approvals.map((item) => item.name).join(", ")}` : ""} · Simulated Demo</span>
+                )}
+                {approval.type === "member_join" && approval.member?.demoId && <span>{approval.member.demoId} · Simulated Demo</span>}
               </div>
-            )}
-
-            {/* FLYING PHYSICAL STATIONERY OVERLAY */}
-            {isLetterOpen && (
-              <div className="physical-mail-overlay">
-                <div className="physical-letter-envelope letter-fly-and-unfold">
-                  <div className="letter-header-stamp">📮</div>
-                  <div className="physical-letter-paper-content">
-                    {letterContent}
-                  </div>
-                  <button className="close-letter-btn" onClick={withSound(() => setIsLetterOpen(false))}>
-                    [X Close Letter]
+              {canResolveApproval(approval) ? (
+                <div className="approval-actions">
+                  <button type="button" className="demo-primary" onClick={() => { setApprovalNotice(""); resolveApproval(approval.id, true); }}>
+                    {approval.type === "member_join" ? "Accept" : approval.type === "community_disbursement" ? "Add admin approval" : "Approve"}
+                  </button>
+                  <button type="button" className="demo-secondary" onClick={() => { setApprovalNotice(""); resolveApproval(approval.id, false); }}>
+                    {approval.type === "member_join" ? "Decline" : "Decline request"}
                   </button>
                 </div>
-              </div>
-            )}
-
-            <button onClick={withSound(() => setDesktopWindow("desktop"))} className="popup-close-block-btn" style={{ marginTop: "15px" }}>Close Window</button>
-          </div>
-        </div>
+              ) : <span className="approval-wait">{approval.type === "community_disbursement" ? "Requires a different designated admin" : approval.type === "friends_withdrawal" ? "Requires another goal member" : approval.requestedRole === "child" ? "Waiting for a Parent" : "Waiting for another Family member"}</span>}
+            </article>
+          )          ) : <p className="approval-empty">No pending approvals right now.</p>}
+        </Modal>
       )}
-
-      {/* 💬 STANDALONE MESSENGER INTERFACE: PiggyChat.txt */}
-      {desktopWindow === "piggy-chat" && activePiggy && (
-        <div className="retro-window-popup window-entry-bounce" style={{ width: "380px" }}>
-          <div className="window-titlebar">
-            <span className="titlebar-text">PiggyChat.txt</span>
-            <div className="titlebar-controls" onClick={withSound(() => setDesktopWindow("desktop"))}>×</div>
-          </div>
-          <div className="window-body-content" style={{ display: "flex", flexDirection: "column", height: "360px", background: "#fafafa", padding: "10px" }}>
-            
-            {/* Conversations stream log wrapper */}
-            <div style={{ flex: 1, overflowY: "auto", border: "2px solid #1e1e1e", background: "#fff", padding: "8px", borderRadius: "6px", display: "flex", flexDirection: "column", gap: "10px", marginBottom: "10px" }}>
-              <div style={{ fontSize: "0.8rem", opacity: 0.6, fontStyle: "italic", borderBottom: "1px dashed #ccc", paddingBottom: "4px" }}>
-                Secure Chat Linked to: 🐷 {activePiggy.name}
-              </div>
-              
-              {/* Fallback default message prompt */}
-              {(!activePiggy.chatHistory || activePiggy.chatHistory.length === 0) && (
-                <div style={{ background: "#fff0f3", border: "1px dashed #ff8fa3", padding: "8px", borderRadius: "6px", fontSize: "0.9rem" }}>
-                  <strong>🐷 Piggy:</strong> Oink! Ask me anything about milestones, allocator leaderboards, or target estimations!
-                </div>
-              )}
-
-              {activePiggy.chatHistory?.map((msg, i) => (
-                <div key={i} style={{ alignSelf: msg.sender === "user" ? "flex-end" : "flex-start", maxWidth: "85%", background: msg.sender === "user" ? "#e1f5fe" : "#fff0f3", border: msg.sender === "user" ? "1px solid #0288d1" : "1px solid #ff8fa3", borderRadius: "6px", padding: "8px", fontSize: "0.9rem" }}>
-                  <strong>{msg.sender === "user" ? "👤 You:" : "🐷 Piggy:"}</strong>
-                  <p style={{ margin: "4px 0 0 0", whiteSpace: "pre-wrap", fontFamily: "monospace" }}>{msg.text}</p>
-                </div>
-              ))}
-
-              {isChatThinking && (
-                <div style={{ alignSelf: "flex-start", background: "#fff0f3", border: "1px dashed #ff8fa3", padding: "8px", borderRadius: "6px", fontSize: "0.9rem", animation: "pulse 1.5s infinite" }}>
-                  <strong>🐷 Piggy:</strong> Thinking... 🕒
-                </div>
-              )}
-            </div>
-
-            {/* Input interface block controls */}
-            <div style={{ display: "flex", gap: "6px" }}>
-              <input
-                type="text"
-                placeholder="Type query console message..."
-                value={chatInput}
-                disabled={isChatThinking}
-                onChange={(e) => setChatInput(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && handleSendChatMessage()}
-                style={{ flex: 1, padding: "8px", border: "2px solid #1e1e1e", borderRadius: "4px" }}
-              />
-              <button 
-                onClick={handleSendChatMessage}
-                disabled={isChatThinking}
-                style={{ background: "#ff8fa3", border: "2px solid #1e1e1e", padding: "0 12px", fontWeight: "bold", borderRadius: "4px", cursor: "pointer" }}
-              >
-                Send
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <div className="system-taskbar-wrapper">
-        <img src={taskbarImg} alt="System Taskbar" className="taskbar-background-image" />
-      </div>
     </div>
   );
 }

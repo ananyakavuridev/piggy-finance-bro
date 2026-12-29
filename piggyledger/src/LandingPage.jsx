@@ -1,103 +1,73 @@
-import { useEffect, useState } from "react";
 import "./LandingPage.css";
 import pigGif from "./assets/pig.gif";
+import { currency, goalProgress } from "./finance";
 
-// Import your custom desktop image assets
-import pigicon from "./assets/pigicon.png";
-import passbookicon from "./assets/passbookicon.png";
-import lettericon from "./assets/lettericon.png";
-import taskbarImg from "./assets/taskbar.jpeg"; 
+const modes = [
+  { title: "Solo", icon: "◉", copy: "Give one personal goal a clear plan." },
+  { title: "Family", icon: "♥", copy: "Save together with simple parent and child roles." },
+  { title: "Friends", icon: "◎", copy: "Track every member of a shared adventure." },
+  { title: "Community / Cause", icon: "✦", copy: "Coordinate a cause with demo-only dual-control requests." },
+];
 
-function LandingPage({ onStart }) {
-  const [showDesktop, setShowDesktop] = useState(false);
-  const [messageIndex, setMessageIndex] = useState(0);
-
-  const messages = [
-    "Feeding Pig...",
-    "Counting Coins...",
-    "Polishing Passbook...",
-    "Preparing Letters...",
-    "Launching PiggyLedger..."
-  ];
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setMessageIndex((prev) => {
-        if (prev < messages.length - 1) {
-          return prev + 1;
-        }
-        return prev;
-      });
-    }, 700);
-
-    const timer = setTimeout(() => {
-      setShowDesktop(true);
-    }, 4000);
-
-    return () => {
-      clearInterval(interval);
-      clearTimeout(timer);
-    };
-  }, [messages.length]);
-
+function LandingPage({ onStart, state }) {
+  const previewGoal = state.goals.find((goal) => !goal.closed) || state.goals[0];
   return (
-    <>
-      {/* INTRO BOOT SCREEN */}
-      <div className={`intro ${showDesktop ? "fade-out" : ""}`}>
-        <img
-          src={pigGif}
-          alt="Flying Pig"
-          className="intro-pig"
-        />
-        <h1>PiggyLedger OS</h1>
-        <p>{messages[messageIndex]}</p>
-        <div className="progress-bar">
-          <div
-            className="progress-fill"
-            style={{
-              width: `${((messageIndex + 1) / messages.length) * 100}%`
-            }}
-          ></div>
+    <main className="landing-page">
+      <section className="landing-copy">
+        <div className="brand-lockup">
+          <span className="brand-mark" aria-hidden="true">P</span>
+          <span>PiggyLedger</span>
+          <span className="demo-chip">Simulated Demo</span>
         </div>
-      </div>
+        <p className="landing-kicker">Your savings story, with a little oink.</p>
+        <h1>Turn spare coins into <em>real progress.</em></h1>
+        <p className="landing-lede">
+          Create visual goals, track every contribution, and let Piggy keep your saving journey moving.
+          No account or real money required.
+        </p>
+        <button type="button" className="landing-primary" onClick={onStart}>
+          Start Saving <span aria-hidden="true">→</span>
+        </button>
+      </section>
 
-      {/* DESKTOP ENVIRONMENT */}
-      <div className={`desktop ${showDesktop ? "show" : ""}`}>
-        <div className="icons">
-          <div className="icon">
-            <img src={pigicon} alt="My Piggy" className="desktop-icon-img" />
-            <span>My Piggy</span>
+      <aside className="landing-preview" aria-label="PiggyLedger preview">
+        <div className="preview-window">
+          <div className="preview-titlebar">
+            <span>PiggyLedger.exe</span>
+            <span aria-hidden="true">— □ ×</span>
           </div>
-          <div className="icon">
-            <img src={passbookicon} alt="Passbook" className="desktop-icon-img" />
-            <span>Passbook</span>
-          </div>
-          <div className="icon">
-            <img src={lettericon} alt="Letters" className="desktop-icon-img" />
-            <span>Letters</span>
+          <div className="preview-body">
+            <div className="preview-pig">
+              <img src={pigGif} alt="Piggy mascot" />
+              <span>Stage 3 · Midway hero</span>
+            </div>
+            <div className="preview-progress">
+              {previewGoal ? <>
+                <span>{previewGoal.name} · Simulated Demo</span>
+                <strong>{currency(previewGoal.savedAmount)} / {currency(previewGoal.goal)}</strong>
+                <div><i style={{ width: `${goalProgress(previewGoal)}%` }} /></div>
+              </> : <span>No demo goal yet</span>}
+            </div>
+            <div className="preview-ai">
+              <span>✦</span>
+              <p><strong>Piggy Letter</strong><br />AI summaries use your demo progress when connected.</p>
+            </div>
           </div>
         </div>
+      </aside>
 
-        <div className="window">
-          <div className="titlebar">
-            PiggyLedger.exe
-          </div>
-          <div className="window-content">
-            <h1>Turn Saving Into A Story</h1>
-            <p>Save together. Grow together.</p>
-            
-            <button type="button" onClick={onStart}>
-              Start Saving
-            </button>
-          </div>
-        </div>
-
-        {/* 🖥️ SYSTEM TASKBAR - IMAGE ONLY */}
-        <div className="system-taskbar-wrapper">
-          <img src={taskbarImg} alt="System Taskbar" className="taskbar-background-image" />
-        </div>
-      </div>
-    </>
+      <section className="mode-overview" aria-label="Savings modes">
+        {modes.map((mode) => (
+          <article key={mode.title}>
+            <span className="mode-icon" aria-hidden="true">{mode.icon}</span>
+            <div>
+              <h2>{mode.title}</h2>
+              <p>{mode.copy}</p>
+            </div>
+          </article>
+        ))}
+      </section>
+    </main>
   );
 }
 

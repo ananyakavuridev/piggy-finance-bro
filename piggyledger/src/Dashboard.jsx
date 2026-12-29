@@ -1,184 +1,243 @@
 import { useState } from "react";
 import "./Dashboard.css";
+import { currency, DEMO_TRANSACTION_CAP, goalProgress } from "./finance";
+import { validateDemoTransaction } from "./demoStore";
+import EvolvingPiggy from "./components/EvolvingPiggy";
+import { Field, ProgressBar, TransactionRow } from "./components/Common";
+import GoalDeadlineActions from "./components/GoalDeadlineActions";
 
 function Dashboard({
-  piggy,
-  globalRole,
-  globalWallet,
-  setGlobalWallet,
-  onUpdatePiggy,
-  playClick
+  state,
+  goal,
+  role,
+  onDeposit,
+  onWithdraw,
+  onOpenPassbook,
+  onExtendDeadline,
+  onCloseGoal,
+  onGenerateInvite,
+  onRevokeInvite,
+  onUpdateCommunityDocument,
+  onVerifyCommunity,
+  celebrationKey,
 }) {
   const [depositAmount, setDepositAmount] = useState("");
-  const [depositNote, setDepositNote] = useState("");
+  const [depositReason, setDepositReason] = useState("");
   const [withdrawAmount, setWithdrawAmount] = useState("");
+  const [error, setError] = useState("");
+  const [reaction, setReaction] = useState(null);
+  const [withdrawReason, setWithdrawReason] = useState("");
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [inviteName, setInviteName] = useState("");
+  const [generatedInvite, setGeneratedInvite] = useState("");
+  const [requestError, setRequestError] = useState("");
+  const progress = goalProgress(goal);
+  const goalTransactions = state.transactions.slice().reverse().filter((item) => item.goalId === goal.id).slice(0, 5);
+  const verificationDocuments = goal.community?.verificationDocuments || [];
+  const hasVerifiedDocuments = verificationDocuments.length === 3 &&
+    verificationDocuments.every((document) => document.checked && document.filename);
+  const communityVerified = goal.community?.verificationStatus === "Simulated Verified" && hasVerifiedDocuments;
 
-  const currentUserIdentity = globalRole === "parent" ? "Parent 👑" : globalRole === "child" ? "Child 🧸" : "Owner 👤";
-
-  const handleDeposit = () => {
+  const deposit = (event) => {
+    event.preventDefault();
     const amount = Number(depositAmount);
-    if (!amount || amount <= 0) {
-      alert("Enter a valid amount!");
+    const validation = validateDemoTransaction(state, { type: "deposit", amount, goalId: goal.id, reason: depositReason });
+    if (!validation.valid) {
+      setError(validation.error);
       return;
     }
-    if (amount > globalWallet) {
-      alert("Not enough money in wallet! 💸");
+    setIsProcessing(true);
+    const result = onDeposit(goal.id, amount, depositReason);
+    window.setTimeout(() => setIsProcessing(false), 350);
+    if (result?.error) {
+      setError(result.error);
       return;
     }
-
-    if (typeof playClick === "function") playClick();
-
-    const formattedDate = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" });
-    const formattedTime = new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-
-    const newLog = {
-      timestamp: `${formattedDate}, ${formattedTime}`,
-      user: currentUserIdentity,
-      type: "deposit",
-      amount,
-      note: depositNote.trim() || "Saved some coins!"
-    };
-
-    setGlobalWallet(globalWallet - amount);
-    onUpdatePiggy({
-      ...piggy,
-      savedAmount: (piggy.savedAmount || 0) + amount,
-      logs: [newLog, ...(piggy.logs || [])]
-    });
-
+    setReaction(amount >= goal.goal * 0.1 ? "That was a big coin drop. Piggy noticed!" : "A little coin added. The goal just got warmer.");
     setDepositAmount("");
-    setDepositNote("");
+    setDepositReason("");
+    setError("");
   };
 
-  const handleWithdrawalRequest = () => {
+  const withdraw = (event) => {
+    event.preventDefault();
     const amount = Number(withdrawAmount);
-    if (!amount || amount <= 0) {
-      alert("Enter a valid amount to withdraw!");
+    const validation = validateDemoTransaction(state, { type: "withdraw", amount, goalId: goal.id, reason: withdrawReason });
+    if (!validation.valid) {
+      setError(validation.error);
       return;
     }
-    if (amount > (piggy.savedAmount || 0)) {
-      alert("You cannot withdraw more than what is inside the Piggy! 🚫");
+    setIsProcessing(true);
+    const result = onWithdraw(goal.id, amount, withdrawReason);
+    window.setTimeout(() => setIsProcessing(false), 350);
+    if (result?.error) {
+      setError(result.error);
       return;
     }
-
-    if (piggy.type !== "Family") {
-      const confirmSolo = window.confirm(`Are you sure you want to withdraw ₹${amount}?`);
-      if (confirmSolo) {
-        if (typeof playClick === "function") playClick();
-        finalizeWithdrawal(amount);
-      }
-      return;
-    }
-
-    if (piggy.members && piggy.members.length > 0) {
-      alert(`⚠️ Shared Vault Rule Triggered!\nThis action requires consent from all registered participants.`);
-      let allApproved = true;
-      
-      for (let i = 0; i < piggy.members.length; i++) {
-        if (piggy.members[i] === "Creator") continue; 
-        const approval = window.confirm(`[VOTE] Does contributor "${piggy.members[i]}" approve this ₹${amount} withdrawal?`);
-        if (!approval) {
-          allApproved = false;
-          break;
-        }
-      }
-
-      if (allApproved) {
-        alert("🎉 Excellent! All contributors voted YES. Processing funds transfer...");
-        if (typeof playClick === "function") playClick();
-        finalizeWithdrawal(amount);
-      } else {
-        alert("❌ Withdrawal Denied! Consensus was not reached.");
-      }
-    } else {
-      if (typeof playClick === "function") playClick();
-      finalizeWithdrawal(amount);
-    }
-  };
-
-  const finalizeWithdrawal = (amount) => {
-    const formattedDate = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" });
-    const formattedTime = new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-
-    const newLog = {
-      timestamp: `${formattedDate}, ${formattedTime}`,
-      user: currentUserIdentity,
-      type: "withdraw",
-      amount,
-      note: "Approved withdrawal moved back to wallet!"
-    };
-
-    setGlobalWallet(globalWallet + amount);
-    onUpdatePiggy({
-      ...piggy,
-      savedAmount: (piggy.savedAmount || 0) - amount,
-      logs: [newLog, ...(piggy.logs || [])]
-    });
+    setReaction(result?.pending
+      ? goal.type === "Community / Cause"
+        ? "Your disbursement request is waiting for a different demo Reviewer."
+        : goal.type === "Friends"
+          ? "Your withdrawal request is waiting for another goal member."
+          : "Your withdrawal request is waiting for the Parent."
+      : "The coins are back in the simulated wallet.");
     setWithdrawAmount("");
+    setWithdrawReason("");
+    setError("");
   };
-
-  const progressPercent = piggy.goal > 0 ? Math.min(((piggy.savedAmount || 0) / piggy.goal) * 100, 100) : 0;
 
   return (
-    <div className="dashboard-scroll-body">
-      {piggy.inviteCode && (
-        <div className="dashboard-invite-badge">
-          Invite Code: {piggy.inviteCode}
+    <div className="dashboard-grid">
+      <GoalDeadlineActions goal={goal} onExtend={onExtendDeadline} onCloseGoal={onCloseGoal} disabled={isProcessing} />
+      <section className="goal-summary">
+        {goal.closed && <p className="goal-closed-banner">This goal is closed. Its ledger remains visible as Simulated Demo history.</p>}
+        <div className="goal-summary-heading">
+          <div>
+            <p>{goal.type} savings goal</p>
+            <h2>{goal.name}</h2>
+          </div>
+          <span className="goal-role">{role} role</span>
         </div>
+        <strong className="goal-total">{currency(goal.savedAmount)} <span>of {currency(goal.goal)}</span></strong>
+        <ProgressBar value={progress} label={`${goal.name} progress`} />
+
+        <div className="goal-actions">
+          <form onSubmit={deposit}>
+            <h3>Add a contribution</h3>
+            <p className="transaction-actor">Contributor: {state.profile.name} · Simulated Demo</p>
+            <Field label="Simulated amount (₹)" type="number" min="1" step="1" value={depositAmount} onChange={(event) => setDepositAmount(event.target.value)} />
+            {Number(depositAmount) > DEMO_TRANSACTION_CAP && (
+              <Field label="Required reason for high-value deposit · Simulated Demo" value={depositReason} onChange={(event) => setDepositReason(event.target.value)} />
+            )}
+            <button type="submit" className="action-primary" disabled={isProcessing || goal.closed}>{isProcessing ? "Processing…" : "Feed Piggy"}</button>
+          </form>
+
+          <form onSubmit={withdraw}>
+            <h3>Withdraw from goal</h3>
+            <p className="transaction-actor">Requester: {state.profile.name} · Simulated Demo</p>
+            <Field label="Simulated amount (₹)" type="number" min="1" step="1" value={withdrawAmount} onChange={(event) => setWithdrawAmount(event.target.value)} />
+            <Field label="Mandatory reason note · Simulated Demo" value={withdrawReason} onChange={(event) => setWithdrawReason(event.target.value)} />
+            <button type="submit" className="action-secondary" disabled={isProcessing || goal.closed || (goal.type === "Community / Cause" && !communityVerified)}>
+              {goal.type === "Community / Cause"
+                  ? communityVerified ? "Request disbursement" : "Pending Verification · Withdrawals locked"
+                  : goal.type === "Friends" || goal.type === "Family"
+                    ? "Request group approval"
+                    : "Request withdrawal approval"}
+            </button>
+          </form>
+        </div>
+        {error && <p className="dashboard-error" role="alert">{error}</p>}
+      </section>
+
+      {goal.type === "Community / Cause" && (
+        <section className="trust-status-card">
+          <div><span>Verification status · Simulated Demo</span><strong>{goal.community?.verificationStatus || "Pending Review"}</strong></div>
+          <div><span>Multi-admin control</span><strong>{goal.community?.admins?.length || 0} designated admins · 2 approvals required</strong></div>
+          <div><span>Ledger protocol</span><strong>Append-only immutable demo log</strong></div>
+          <div><span>Contributors</span><strong>{new Set(state.transactions.filter((item) => item.goalId === goal.id && item.type === "deposit").map((item) => item.user)).size}</strong></div>
+        </section>
       )}
+      {goal.type === "Community / Cause" && (
+        <section className="verification-panel">
+          <div>
+            <h3>Simulated Verification Documents</h3>
+            <p>Only filenames and check states are stored locally. No document contents are uploaded or treated as real KYC.</p>
+          </div>
+          {verificationDocuments.map((document) => (
+            <label className="verification-document" key={document.id}>
+              <span>{document.label}</span>
+              <input
+                type="file"
+                aria-label={`${document.label} filename`}
+                onChange={(event) => onUpdateCommunityDocument(goal.id, document.id, {
+                  filename: event.target.files?.[0]?.name || "",
+                  checked: false,
+                })}
+              />
+              <small>{document.filename || "No filename selected"}</small>
+              <input
+                type="checkbox"
+                aria-label={`${document.label} checked for this demo`}
+                checked={Boolean(document.checked)}
+                disabled={!document.filename}
+                onChange={(event) => onUpdateCommunityDocument(goal.id, document.id, { checked: event.target.checked })}
+              />
+            </label>
+          ))}
+          {!communityVerified && (
+            <p className="verification-lock" role="status">Pending Verification · Disbursements are locked until all three document filenames are checked.</p>
+          )}
+          {hasVerifiedDocuments && goal.community?.verificationStatus !== "Simulated Verified" && (
+            <button type="button" className="action-secondary" onClick={() => onVerifyCommunity(goal.id)}>
+              Mark Simulated Verified
+            </button>
+          )}
+        </section>
+      )}
+      <EvolvingPiggy goal={goal} reaction={reaction} celebrationKey={celebrationKey} />
 
-      <h1 className="dashboard-display-title">{piggy.name}</h1>
-      
-      <p className="savings-display-text">
-        ₹{piggy.savedAmount || 0} / ₹{piggy.goal}
-      </p>
-
-      <div className="progress-bar-wrapper">
-        <div className="progress-bar-container">
-          <div className="progress-bar-fill" style={{ width: `${progressPercent}%` }}></div>
+      <section className="goal-recent">
+        <div className="section-heading">
+          <h3>Recent goal activity</h3>
+          <button type="button" onClick={onOpenPassbook}>View passbook</button>
         </div>
-        <span className="progress-percent-label">
-          {progressPercent.toFixed(0)}% Complete
-        </span>
-      </div>
+        {goalTransactions.length ? goalTransactions.map((transaction) => (
+          <TransactionRow key={transaction.id} transaction={transaction} goalName={goal.name} />
+        )) : <p className="goal-empty">No contributions yet. Your first simulated coin starts the story.</p>}
+      </section>
 
-      {/* DEPOSIT ACTION PANEL */}
-      <div className="dashboard-action-panel">
-        <input 
-          type="number" 
-          placeholder="Amount to deposit (₹)" 
-          value={depositAmount} 
-          onChange={(e) => setDepositAmount(e.target.value)} 
-          className="dashboard-retro-input"
-        />
-        <input 
-          type="text" 
-          placeholder="Attach a message note..." 
-          value={depositNote} 
-          onChange={(e) => setDepositNote(e.target.value)} 
-          className="dashboard-retro-input"
-        />
-        <button type="button" className="dashboard-feed-btn" onClick={handleDeposit}>
-          Feed Piggy 🐷
-        </button>
-      </div>
-
-      {/* WITHDRAWAL ACTION PANEL */}
-      <div className="dashboard-action-panel withdrawal-border">
-        <span className="break-vault-title">
-          Break Open Vault 🔨
-        </span>
-        <input 
-          type="number" 
-          placeholder="Amount to extract (₹)" 
-          value={withdrawAmount} 
-          onChange={(e) => setWithdrawAmount(e.target.value)} 
-          className="dashboard-retro-input"
-        />
-        <button type="button" className="dashboard-withdraw-btn" onClick={handleWithdrawalRequest}>
-          Request Funds Release
-        </button>
-      </div>
+      {goal.type !== "Solo" && (
+        <section className="member-breakdown">
+          <h3>{goal.type} members</h3>
+          {goal.members.map((member) => {
+            const memberTotal = state.transactions
+              .filter((item) => item.goalId === goal.id && item.type === "deposit" && item.user === member)
+              .reduce((sum, item) => sum + item.amount, 0);
+            return (
+              <div className="member-progress" key={member}>
+                <span>{member}</span>
+                <strong>{currency(memberTotal)}</strong>
+              </div>
+            );
+          })}
+        </section>
+      )}
+      {role !== "Child" && ["Family", "Friends", "Community / Cause"].includes(goal.type) && (
+        <section className="goal-invite-panel">
+          <h3>Goal Invite Codes · Simulated Demo</h3>
+          <p>Codes are scoped to this goal, expire in 24 hours, burn after one use, and are stored locally in this browser.</p>
+          <div className="invite-generate-row">
+            {goal.type === "Family" && (
+              <Field label="Child name" value={inviteName} onChange={(event) => setInviteName(event.target.value)} />
+            )}
+            <button type="button" className="action-secondary" onClick={() => {
+              const roleToInvite = goal.type === "Family" ? "child" : goal.type === "Community / Cause" ? "trustee" : "member";
+              const invite = onGenerateInvite(goal.id, roleToInvite, inviteName);
+              if (invite?.error) setRequestError(invite.error);
+              else {
+                setGeneratedInvite(invite.code);
+                setInviteName("");
+                setRequestError("");
+              }
+            }}>
+              {goal.type === "Family" ? "Add Child (Generate Demo Code)" : "Generate Goal Invite Code"}
+            </button>
+          </div>
+          {generatedInvite && <p className="generated-invite-code">New Goal Invite Code: <strong>{generatedInvite}</strong> · Simulated Demo</p>}
+          {requestError && <p className="dashboard-error" role="alert">{requestError}</p>}
+          {(state.inviteCodes || []).filter((invite) => invite.goalId === goal.id).map((invite) => (
+            <div className="invite-code-row" key={invite.id}>
+              <div><strong>{invite.code}</strong><span>{invite.role} · {invite.status} · expires {new Date(invite.expiresAt).toLocaleString("en-IN")}</span></div>
+              {invite.status === "active" && (
+                <button type="button" className="invite-revoke" onClick={() => {
+                  const result = onRevokeInvite(invite.id);
+                  if (result?.error) setRequestError(result.error);
+                }}>Revoke</button>
+              )}
+            </div>
+          ))}
+        </section>
+      )}
     </div>
   );
 }

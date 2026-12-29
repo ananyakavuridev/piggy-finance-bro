@@ -1,39 +1,43 @@
+import { useEffect } from "react";
 import "./ChooseType.css";
-import soloImage from "./assets/download (6).png";    
-import familyImage from "./assets/download (7).jpg";  
-import friendsImage from "./assets/friends.png"; 
 
-function ChooseType({ onSelectType }) {
+const modes = [
+  { id: "Solo", icon: "◉", title: "Solo", copy: "One goal. One clear plan. Built around your pace." },
+  { id: "Family", icon: "♥", title: "Family", copy: "Parent and child roles with simulated approval requests." },
+  { id: "Friends", icon: "◎", title: "Friends", copy: "Create a shared goal and track each member’s contributions." },
+  { id: "Community / Cause", icon: "✚", title: "Community / Cause", copy: "Organize a cause drive with a simulated trust and dual-control review." },
+];
+
+function ChooseType({ onSelectType, onBack, allowedTypes = null }) {
+  useEffect(() => {
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") onBack?.();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onBack]);
+
+  const visibleModes = allowedTypes ? modes.filter((mode) => allowedTypes.includes(mode.id)) : modes;
+
   return (
-    <div className="type-page">
-      <div className="selection-window">
-        <h1>Choose Your Piggy Type</h1>
-        <p>How are you saving today?</p>
-
-        <div className="cards">
-          {/* Solo Card Option */}
-          <div className="card" onClick={() => onSelectType("Solo")}>
-            <img src={soloImage} alt="Solo Saving" className="card-image" />
-            <h2>Solo</h2>
-            <p>Save for yourself and track your personal goals.</p>
-          </div>
-
-          {/* Family Card Option */}
-          <div className="card" onClick={() => onSelectType("Family")}>
-            <img src={familyImage} alt="Family Saving" className="card-image" />
-            <h2>Family</h2>
-            <p>Save together with family members.</p>
-          </div>
-
-          {/* Friends Card Option */}
-          <div className="card" onClick={() => onSelectType("Friends")}>
-            <img src={friendsImage} alt="Friends Saving" className="card-image" />
-            <h2>Friends</h2>
-            <p>Trips, gifts and shared goals.</p>
-          </div>
+    <main className="mode-page">
+      <section className="mode-window">
+        <button type="button" className="mode-back" onClick={onBack}>← Back</button>
+        <p className="mode-kicker">Choose a saving space</p>
+        <h1>Who are you saving with?</h1>
+        <p className="mode-subtitle">Every mode is a local, clearly labelled simulation.</p>
+        <div className="mode-grid">
+          {visibleModes.map((mode) => (
+            <button key={mode.id} type="button" className="mode-card" onClick={() => onSelectType(mode.id)}>
+              <span className="mode-card-icon" aria-hidden="true">{mode.icon}</span>
+              <strong>{mode.title}</strong>
+              <span>{mode.copy}</span>
+              <b aria-hidden="true">Choose →</b>
+            </button>
+          ))}
         </div>
-      </div>
-    </div>
+      </section>
+    </main>
   );
 }
 

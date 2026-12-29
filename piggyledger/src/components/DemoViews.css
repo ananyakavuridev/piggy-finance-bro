@@ -1,0 +1,442 @@
+.demo-view {
+  min-width: 0;
+}
+
+.home-stats,
+.wrapped-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.wrapped-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.home-demo-label,
+.pending-label {
+  display: inline-flex;
+  padding: 7px 9px;
+  border: 1px solid #d2c7bf;
+  border-radius: 999px;
+  background: #fff;
+  color: #746b70;
+  font-size: 0.72rem;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.home-goals,
+.wallet-history,
+.passbook-list {
+  padding: 18px;
+  border: 2px solid #29252a;
+  border-radius: 18px;
+  background: #fffdf9;
+}
+
+.section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.section-heading h2 {
+  margin: 0;
+}
+
+.section-heading button {
+  border: 0;
+  background: none;
+  color: #a54f62;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.home-goal-grid,
+.goals-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.home-goal-card,
+.goal-card {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border: 2px solid #29252a;
+  border-radius: 14px;
+  background: #fff;
+  color: #29252a;
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.goal-card-overdue,
+.home-goal-status-overdue {
+  border-color: #b94b56;
+  background: #fff1ef;
+}
+
+.goal-card-completed,
+.home-goal-status-completed {
+  border-color: #4a8761;
+  background: #eff8ef;
+}
+
+.goal-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  padding: 4px 7px;
+  border: 1px solid #d5c9bf;
+  border-radius: 999px;
+  background: #fffaf5;
+  color: #675e63;
+  font-size: 0.66rem;
+  font-weight: 900;
+  line-height: 1.2;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.goal-status-overdue {
+  border-color: #bf5960;
+  background: #ffe2df;
+  color: #9c343d;
+}
+
+.goal-status-overdue i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #c43e49;
+  animation: goal-alert-pulse 1.5s ease-in-out infinite;
+}
+
+.goal-status-completed {
+  border-color: #6a9a75;
+  background: #dff2e1;
+  color: #28603e;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .goal-status-overdue i {
+    animation: none;
+  }
+}
+
+@keyframes goal-alert-pulse {
+  50% { box-shadow: 0 0 0 4px rgba(196, 62, 73, 0.16); }
+}
+
+.goal-card-link {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.goal-card-link > strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.goal-card > .deadline-banner {
+  margin: 12px -4px 0;
+  padding: 10px;
+}
+
+.goal-card > .deadline-banner .deadline-actions {
+  align-items: start;
+  flex-direction: column;
+}
+
+.goal-card > .deadline-banner button {
+  width: 100%;
+}
+
+.home-goal-card div,
+.goal-card-top {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.home-goal-card div span,
+.goal-card-top span {
+  color: #a54f62;
+  font-size: 0.72rem;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.goal-card-top .goal-status-badge {
+  font-size: 0.62rem;
+}
+
+.home-goal-card div strong {
+  text-align: right;
+}
+
+.home-goal-card b {
+  font-size: 1.25rem;
+}
+
+.home-goal-card b small,
+.goal-card small {
+  color: #81777c;
+  font-size: 0.72rem;
+}
+
+.home-letter-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 12px;
+  padding: 18px;
+  border: 2px solid #29252a;
+  border-radius: 16px;
+  background: #fff2f4;
+  box-shadow: 4px 4px 0 #29252a;
+}
+
+.home-letter-card h2 {
+  margin: 5px 0 0;
+  font-size: 1.1rem;
+}
+
+.home-letter-card button,
+.demo-primary,
+.demo-secondary,
+.danger-button {
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 2px solid #29252a;
+  border-radius: 10px;
+  background: #ff8fa3;
+  color: #29252a;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.demo-secondary {
+  background: #fff;
+}
+
+.danger-button {
+  background: #fff1f1;
+  color: #9a3941;
+}
+
+.goal-card h2 {
+  margin: 0;
+  font-size: 1.3rem;
+}
+
+.goal-card > strong {
+  font-size: 1.2rem;
+}
+
+.goal-card p {
+  margin: 0;
+  color: #81777c;
+  font-size: 0.82rem;
+}
+
+.wallet-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.wallet-balance-card,
+.wallet-add-form,
+.settings-card {
+  min-width: 0;
+  padding: 18px;
+  border: 2px solid #29252a;
+  border-radius: 16px;
+  background: #fffdf9;
+  box-sizing: border-box;
+}
+
+.wallet-balance-card {
+  background: #ffdfe6;
+  box-shadow: 5px 5px 0 #29252a;
+}
+
+.wallet-balance-card strong {
+  display: block;
+  margin: 12px 0;
+  font-size: clamp(2.2rem, 6vw, 4.5rem);
+  overflow-wrap: anywhere;
+}
+
+.wallet-balance-card p {
+  margin: 0;
+  color: #786f74;
+}
+
+.wallet-add-form {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+}
+
+.wallet-add-form h2,
+.settings-card h2 {
+  margin: 0;
+}
+
+.wallet-history h2 {
+  margin: 0 0 8px;
+  font-size: 1.1rem;
+}
+
+.redeem-invite-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin-bottom: 12px;
+  padding: 14px;
+  border: 2px solid #29252a;
+  border-radius: 14px;
+  background: #fffaf5;
+}
+
+.redeem-invite-panel form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+
+.redeem-invite-panel p {
+  margin: 0;
+  color: #766e72;
+  font-size: 0.78rem;
+}
+
+.simulated-verification {
+  width: fit-content;
+  padding: 5px 8px;
+  border: 1px solid #d6c9b9;
+  border-radius: 999px;
+  background: #f7f0e5;
+  color: #66583e;
+  font-size: 0.72rem;
+  font-weight: 900;
+}
+
+.demo-error {
+  margin: 0;
+  color: #9a3941;
+  font-size: 0.86rem;
+}
+
+.passbook-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 12px;
+  border: 2px solid #29252a;
+  border-radius: 14px;
+  background: #fffdf9;
+}
+
+.passbook-controls label {
+  display: grid;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 900;
+}
+
+.passbook-controls select,
+.passbook-controls input {
+  min-width: 0;
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 2px solid #29252a;
+  border-radius: 8px;
+  background: #fff;
+  font: inherit;
+  box-sizing: border-box;
+}
+
+.settings-layout {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.settings-card {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+}
+
+.settings-card p {
+  margin: 0;
+  color: #786f74;
+  line-height: 1.45;
+}
+
+.settings-danger {
+  background: #fffafa;
+}
+
+@media (max-width: 900px) {
+  .home-stats,
+  .wrapped-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .wallet-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 620px) {
+  .home-stats,
+  .wrapped-grid,
+  .home-goal-grid,
+  .goals-grid,
+  .settings-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .home-letter-card {
+    align-items: start;
+    flex-direction: column;
+  }
+
+  .passbook-controls {
+    grid-template-columns: 1fr;
+  }
+
+  .redeem-invite-panel form {
+    grid-template-columns: 1fr;
+  }
+
+  .goal-card-top {
+    flex-wrap: wrap;
+  }
+}

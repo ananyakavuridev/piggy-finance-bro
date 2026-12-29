@@ -1,219 +1,214 @@
-@import url('https://fonts.googleapis.com/css2?family=Caveat:wght@700&display=swap');
-
-/* HTML and Body safety overrides to force browser-level scrolling */
-html, body {
-  overflow-y: auto !important;
-  height: auto !important;
-}
-
 .create-page {
-  display: flex;
-  justify-content: center;
-  align-items: flex-start; /* 🔥 FIX: Aligns box to top so it scrolls naturally down */
-  min-height: 100vh; /* 🔥 FIX: Allows container to expand past viewport height */
-  width: 100vw;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: #f7eee6;
+  color: #29252a;
   box-sizing: border-box;
-  padding: 60px 20px; /* Gives nice spacing at top and bottom */
-  background-image: url("./assets/download (4).jpg");
-  background-size: cover;
-  background-repeat: no-repeat;
-  background-position: center;
-  font-family: 'Caveat', cursive, sans-serif;
-  overflow-y: visible !important; /* 🔥 FIX: Ensures page scroll is never intercepted */
 }
 
 .create-box {
-  display: flex;
-  flex-direction: column;
-  background-image: url("./assets/image_e12f16.png");
-  background-size: 100% 100%;
-  background-repeat: no-repeat;
-  background-position: center;
-  padding: 120px 45px 45px 45px; 
-  width: 100%;
-  max-width: 520px;
-  box-sizing: border-box;
+  width: min(560px, 100%);
+  display: grid;
   gap: 16px;
-  
-  /* 🔥 FIX: Completely unlock heights so the notepad element expands naturally */
-  height: auto !important;
-  max-height: none !important;
-  overflow: visible !important; 
-}
-
-.create-title {
-  color: #ff8fa3;
-  text-align: center;
-  margin: 0 0 5px 0;
-  font-size: 3.2rem;
-  font-weight: 800;
-  text-shadow: 3px 3px 0px #1e1e1e;
-  letter-spacing: 1px;
-  font-family: 'Caveat', cursive, sans-serif;
-}
-
-.create-box input[type="text"],
-.create-box input[type="number"],
-.create-box input[type="date"] {
-  width: 100%;
-  padding: 12px;
-  background-color: #333333;
-  color: #ffffff;
-  border: 3px solid #1e1e1e;
-  border-radius: 16px;
-  font-size: 1.4rem;
-  box-sizing: border-box;
-  font-family: 'Caveat', cursive, sans-serif;
-  font-weight: bold;
-  text-align: center;
-}
-
-.create-box input::placeholder {
-  color: #aaaaaa;
-}
-
-.create-box input[type="date"]::-webkit-calendar-picker-indicator {
-  filter: invert(1);
-  cursor: pointer;
-}
-
-/* Retro Role Selector */
-.role-selection-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  background: #ffffff;
-  border: 3px solid #1e1e1e;
-  border-radius: 16px;
-  padding: 12px;
-  box-shadow: 4px 4px 0px #1e1e1e;
-  text-align: center;
-}
-
-.role-title {
-  font-size: 1.6rem;
-  font-weight: 900;
-  color: #1e1e1e;
-}
-
-.role-btn-group {
-  display: flex;
-  gap: 12px;
-}
-
-.role-toggle-btn {
-  flex: 1;
-  padding: 8px;
+  padding: clamp(22px, 5vw, 38px);
+  border: 3px solid #29252a;
+  border-radius: 22px;
   background: #fffdf9;
-  border: 3px solid #1e1e1e;
-  border-radius: 12px;
-  font-family: 'Caveat', cursive, sans-serif;
-  font-size: 1.4rem;
-  font-weight: 800;
-  cursor: pointer;
-  transition: all 0.1s ease;
-}
-
-.role-toggle-btn.active {
-  background: #ff8fa3;
-  color: #ffffff;
-  transform: translate(2px, 2px);
-  box-shadow: inset 2px 2px 0px rgba(0, 0, 0, 0.2);
-}
-
-.role-notice-text {
-  margin: 0;
-  font-size: 1.2rem;
-  font-weight: bold;
-  color: #ff4a4a;
-}
-
-/* Members Area */
-.member-input-group {
-  display: flex;
-  width: 100%;
-  gap: 12px;
-}
-
-.member-input-group input {
-  flex: 1;
-}
-
-.add-btn, .create-btn {
-  background-color: #ff8fa3;
-  color: #ffffff;
-  border: 3px solid #1e1e1e;
-  border-radius: 16px;
-  font-weight: 900;
-  cursor: pointer;
-  box-shadow: 4px 4px 0px #1e1e1e;
-  font-family: 'Caveat', cursive, sans-serif;
-  transition: transform 0.1s ease, box-shadow 0.1s ease;
-}
-
-.add-btn {
-  padding: 0 24px;
-  font-size: 1.4rem;
-}
-
-.create-btn {
-  width: 100%;
-  padding: 12px;
-  margin-top: 5px;
-  font-size: 1.6rem;
-}
-
-.add-btn:active, .create-btn:active {
-  transform: translate(3px, 3px);
-  box-shadow: 1px 1px 0px #1e1e1e;
-}
-
-/* 🔥 FIXED & EXPANDED MEMBERS WORKSPACE VIEW */
-.members-list {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 6px 0;
-  
-  /* FIXED: Blown up box sizes so it looks robust and airy */
-  height: auto !important; 
-  min-height: 90px; /* Snaps open into a spacious container box right away */
-  max-height: 200px; 
-  overflow-y: auto;
-  
-  background: #333333; 
-  border: 3px solid #1e1e1e;
-  border-radius: 16px;
-  padding: 12px;
+  box-shadow: 10px 10px 0 #29252a;
   box-sizing: border-box;
 }
 
-.member-tag {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  background-color: #222222; 
-  border: 2px solid #1e1e1e;
-  border-radius: 10px;
-  padding: 8px 14px;
-  margin: 0; 
-  font-family: 'Caveat', cursive, sans-serif;
-  font-size: 1.4rem;
-  font-weight: bold;
-  color: #ffffff; 
+.create-back {
+  width: fit-content;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #766e72;
+  font-weight: 800;
+  cursor: pointer;
 }
 
-/* Custom Scrollbars */
-.members-list::-webkit-scrollbar {
-  width: 8px;
+.create-kicker {
+  margin: 6px 0 -10px;
+  color: #a54f62;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
 }
-.members-list::-webkit-scrollbar-track {
-  background: #222222;
+
+.create-box h1 {
+  margin: 0 0 4px;
+  font-size: clamp(2.2rem, 7vw, 3.5rem);
+  line-height: 1;
+}
+
+.member-builder,
+.community-fields {
+  display: grid;
+  gap: 8px;
+}
+
+.member-builder > p,
+.member-builder h2,
+.community-fields h2 {
+  margin: 0;
+  font-weight: 800;
+}
+
+.member-select-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 7px;
+}
+
+.member-select {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 7px;
+  padding: 8px;
+  border: 1px solid #d0c7c0;
+  border-radius: 9px;
+  background: #fff;
+}
+
+.member-select input {
+  width: 18px;
+  height: 18px;
+  accent-color: #db7189;
+}
+
+.member-select small {
+  grid-column: 2;
+  color: #766e72;
+  font-size: 0.68rem;
+}
+
+.member-add-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+
+.member-add-row input {
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 2px solid #29252a;
   border-radius: 10px;
+  font: inherit;
+  box-sizing: border-box;
 }
-.members-list::-webkit-scrollbar-thumb {
+
+.member-add-row button,
+.create-submit,
+.add-child-block > button {
+  min-height: 44px;
+  border: 2px solid #29252a;
+  border-radius: 10px;
   background: #ff8fa3;
-  border-radius: 10px;
-  border: 1px solid #1e1e1e;
+  color: #29252a;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.member-add-row button {
+  padding: 0 16px;
+}
+
+.member-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.member-chips > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 6px 10px;
+  border: 1px solid #d0c7c0;
+  border-radius: 999px;
+  background: #fff;
+  font-size: 0.84rem;
+  font-weight: 800;
+}
+
+.member-chips button {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 50%;
+  background: #f1e9e3;
+  cursor: pointer;
+}
+
+.create-error {
+  margin: 0;
+  padding: 10px;
+  border: 1px solid #b94f58;
+  border-radius: 8px;
+  background: #fff1f1;
+  color: #8e3038;
+}
+
+.create-submit {
+  width: 100%;
+  margin-top: 4px;
+  min-height: 50px;
+  box-shadow: 4px 4px 0 #29252a;
+}
+
+.add-child-block {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px dashed #aa7c87;
+  border-radius: 12px;
+  background: #fff7f8;
+}
+
+.add-child-block label {
+  display: grid;
+  gap: 5px;
+  font-weight: 800;
+}
+
+.add-child-block input {
+  min-height: 42px;
+  padding: 9px;
+  border: 2px solid #29252a;
+  border-radius: 8px;
+  font: inherit;
+}
+
+.add-child-block > button {
+  min-height: 42px;
+  padding: 8px 10px;
+}
+
+.generated-child-code {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.invite-security-note {
+  margin: 0;
+  color: #766e72;
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+
+@media (max-width: 520px) {
+  .create-page {
+    align-items: start;
+    padding: 12px;
+  }
+
+  .create-box {
+    border-radius: 16px;
+  }
 }

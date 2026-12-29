@@ -1,0 +1,154 @@
+.evolving-pig {
+  display: grid;
+  justify-items: center;
+  min-width: 0;
+  padding: 16px;
+  border: 2px solid #29252a;
+  border-radius: 18px;
+  background: #fffaf5;
+  box-shadow: 5px 5px 0 #29252a;
+  box-sizing: border-box;
+}
+
+.piggy-reaction {
+  min-height: 38px;
+  max-width: 280px;
+  margin-bottom: 6px;
+  color: #625960;
+  font-size: 0.82rem;
+  line-height: 1.35;
+  text-align: center;
+}
+
+.piggy-art {
+  width: min(210px, 70%);
+  transform-origin: bottom center;
+  transition: transform 260ms ease;
+}
+
+.piggy-celebration {
+  display: grid;
+  place-items: center;
+  width: min(250px, 100%);
+  min-height: 210px;
+  perspective: 700px;
+  position: relative;
+}
+
+.piggy-art {
+  position: relative;
+  z-index: 1;
+  width: min(210px, 84%);
+  transform-style: preserve-3d;
+  transform: scale(var(--piggy-scale, 1));
+  animation: piggy-float 4s ease-in-out infinite;
+}
+
+.piggy-shadow {
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  width: 120px;
+  height: 15px;
+  border-radius: 50%;
+  background: rgba(57, 43, 42, 0.18);
+  filter: blur(3px);
+  transform: translateX(-50%);
+  animation: piggy-shadow 4s ease-in-out infinite;
+}
+
+.piggy-celebration.is-celebrating .piggy-art {
+  animation: piggy-jump 650ms cubic-bezier(0.2, 0.8, 0.3, 1.15);
+}
+
+.piggy-celebration.is-celebrating .piggy-shadow {
+  animation: piggy-shadow 650ms ease-out;
+}
+
+.piggy-coin {
+  position: absolute;
+  z-index: 1;
+  top: 38%;
+  left: 50%;
+  opacity: 0;
+  color: #b57918;
+  font-size: 1.35rem;
+  font-weight: 900;
+}
+
+.is-celebrating .piggy-coin {
+  animation: coin-burst 650ms ease-out both;
+}
+
+.is-celebrating .coin-one {
+  --coin-x: -68px;
+  --coin-y: -40px;
+}
+
+.is-celebrating .coin-two {
+  --coin-x: 0px;
+  --coin-y: -64px;
+  animation-delay: 50ms;
+}
+
+.is-celebrating .coin-three {
+  --coin-x: 66px;
+  --coin-y: -32px;
+  animation-delay: 90ms;
+}
+
+@keyframes piggy-jump {
+  0%, 100% { transform: translateY(0) rotateX(0deg) scale(var(--piggy-scale, 1)); }
+  36% { transform: translateY(-20px) rotateX(-4deg) scale(calc(var(--piggy-scale, 1) * 1.03)); }
+  68% { transform: translateY(2px) rotateX(3deg) scale(calc(var(--piggy-scale, 1) * 0.99)); }
+}
+
+@keyframes piggy-float {
+  0%, 100% { transform: translateY(0) rotateX(0deg) rotateY(-2deg) scale(var(--piggy-scale, 1)); }
+  50% { transform: translateY(-7px) rotateX(2deg) rotateY(2deg) scale(var(--piggy-scale, 1)); }
+}
+
+@keyframes piggy-shadow {
+  0%, 100% { opacity: 0.82; transform: translateX(-50%) scaleX(1); }
+  50% { opacity: 0.52; transform: translateX(-50%) scaleX(0.8); }
+}
+
+@keyframes coin-burst {
+  0% { opacity: 0; transform: translate(-50%, 0) scale(0.4); }
+  25% { opacity: 1; }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--coin-x)), var(--coin-y)) scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .piggy-art,
+  .piggy-shadow {
+    animation: none;
+  }
+
+  .piggy-celebration.is-celebrating .piggy-art,
+  .is-celebrating .piggy-coin {
+    animation: none;
+  }
+}
+
+.piggy-art svg {
+  display: block;
+  width: 100%;
+}
+
+.piggy-stage-copy {
+  display: grid;
+  text-align: center;
+}
+
+.piggy-stage-copy span {
+  color: #8a7f84;
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.piggy-stage-copy strong {
+  margin-top: 3px;
+  font-size: 1.1rem;
+}

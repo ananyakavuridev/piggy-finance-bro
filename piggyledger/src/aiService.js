@@ -1,54 +1,81 @@
 import { initializeApp, getApps, getApp } from "firebase/app";
-import { getFunctions, httpsCallable, connectFunctionsEmulator } from "firebase/functions"; // 🪙 Fixed: Combined here at the top!
+import { getFunctions, httpsCallable, connectFunctionsEmulator } from "firebase/functions";
 
-// 1. Paste your Web App's Firebase Configuration object here
-const firebaseConfig = {
-  apiKey: "YOUR_WEB_API_KEY",
-  authDomain: "localhost", // 🌐 Changed this to localhost for smooth local requests
-  projectId: "piggy-ledger-cdf81", // 🎯 Your exact project ID! Perfect.
-  storageBucket: "piggy-ledger-cdf81.appspot.com",
-  messagingSenderId: "YOUR_SENDER_ID",
-  appId: "YOUR_APP_ID"
+const firebaseEnv = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID,
 };
 
-// 2. Safely initialize the Firebase Client App instance
-const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
-const functions = getFunctions(app);
-
-// 👑 HACKATHON ACCELERATOR: Safely point to local ports when running on localhost
-if (window.location.hostname === "localhost") {
-  connectFunctionsEmulator(functions, "127.0.0.1", 5085);
+export function isAiConfigured() {
+  return Boolean(
+    firebaseEnv.apiKey &&
+    firebaseEnv.authDomain &&
+    firebaseEnv.projectId &&
+    firebaseEnv.storageBucket &&
+    firebaseEnv.appId &&
+    firebaseEnv.messagingSenderId,
+  );
 }
 
-/**
- * 📬 Fires a secure network request to generate progress letters.
- */
-export async function fetchPiggyLetter(activePiggy) {
+function getConfiguredFunctions() {
+  if (!isAiConfigured()) {
+    throw new Error("AI is not configured. Add the VITE_FIREBASE_* variables and deploy or start Firebase Functions.");
+  }
+  const app = getApps().length === 0 ? initializeApp(firebaseEnv) : getApp();
+  const functions = getFunctions(app);
+  if (import.meta.env.VITE_USE_FIREBASE_EMULATOR === "true") {
+    connectFunctionsEmulator(functions, "127.0.0.1", 5085);
+  }
+  return functions;
+}
+
+function readableCallableError(error) {
+  const message = error?.message || "The AI service returned an unknown error.";
+  if (error?.code === "functions/failed-precondition") {
+    return new Error("The server is missing OPENAI_API_KEY. Configure the Firebase Functions secret.");
+  }
+  if (error?.code === "functions/unavailable") {
+    return new Error("The AI service is unreachable. Check the Firebase Functions deployment or emulator.");
+  }
+  if (error?.code === "functions/deadline-exceeded") {
+    return new Error("The AI service took too long to respond. Please retry.");
+  }
+  return new Error(message.replace(/^Firebase: /, ""));
+}
+
+export async function fetchPiggyLetter(activePiggy, factSheet) {
+  if (!activePiggy) throw new Error("Choose a savings goal before generating a Piggy Letter.");
   try {
-    const generateLetterCallable = httpsCallable(functions, "generatePiggyLetter");
-    const result = await generateLetterCallable(activePiggy);
-    return result.data.letter;
+    const callable = httpsCallable(getConfiguredFunctions(), "generatePiggyLetter");
+    const result = await callable({ piggy: activePiggy, factSheet });
+    if (!result?.data?.letter) throw new Error("The AI service returned an empty letter.");
+    return result.data;
   } catch (error) {
-    console.error("Cloud Function request intercepted an error:", error);
-    return "Oink! I tried to contact the server to get your layout letter, but the network request timed out. Make sure your local emulator or server is live! 🐷";
+    throw readableCallableError(error);
   }
 }
 
-/**
- * 🐷 Connects PiggyChat.txt straight to your Firebase OpenAI function!
- */
-export async function askPiggyAnything(activePiggy, promptString) {
+export async function askPiggyAnything(activePiggy, promptString, history = []) {
+  const prompt = String(promptString || "").trim();
+  if (!activePiggy) throw new Error("Choose a savings goal before asking Piggy.");
+  if (!prompt) throw new Error("Enter a question before sending.");
   try {
-    const askPiggyCallable = httpsCallable(functions, "askPiggyAnything");
-    
-    const result = await askPiggyCallable({
+    const callable = httpsCallable(getConfiguredFunctions(), "askPiggyAnything");
+    const result = await callable({
       piggy: activePiggy,
-      prompt: promptString
+      prompt,
+      history: history.slice(-10).map((message) => ({
+        role: message.role === "user" ? "user" : "assistant",
+        content: String(message.text || message.content || "").slice(0, 1500),
+      })),
     });
-    
-    return result.data.answer;
+    if (!result?.data?.answer) throw new Error("The AI service returned an empty response.");
+    return result.data;
   } catch (error) {
-    console.error("Cloud Function Chat Error:", error);
-    return "Oink! I couldn't reach my internal thoughts right now. Check that your Firebase Emulator is running! 🔌🐷";
+    throw readableCallableError(error);
   }
 }

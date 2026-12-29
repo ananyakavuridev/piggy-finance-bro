@@ -1,11 +1,6 @@
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { OpenAI } = require("openai");
 
-// 🔍 BUG #2 CHECK: Verify if environment variables are visible at runtime
-console.log("=== FIREBASE RUNTIME ENVIRONMENT VERIFICATION ===");
-console.log("OPENAI KEY EXISTS:", !!process.env.OPENAI_API_KEY);
-console.log("=================================================");
-
 let openai;
 /**
  * Safely initializes OpenAI only when needed to prevent global initialization crashes
@@ -22,42 +17,72 @@ function getOpenAIClient() {
   return openai;
 }
 
+function buildFactSheet(piggyData, suppliedFactSheet) {
+  const transactions = Array.isArray(piggyData.transactions)
+    ? piggyData.transactions
+    : Array.isArray(piggyData.logs)
+      ? piggyData.logs
+      : [];
+  const goalTransactions = transactions
+    .slice()
+    .sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+  const deposits = goalTransactions.filter(transaction => transaction.type === "deposit");
+  const withdrawals = goalTransactions.filter(transaction => transaction.type === "withdraw");
+  const currentSaved = Math.max(0, Number(piggyData.savedAmount) || 0);
+  const target = Math.max(0, Number(piggyData.goal) || 0);
+  const remaining = Math.max(0, target - currentSaved);
+  const percentComplete = target > 0 ? Math.min(100, Math.max(0, (currentSaved / target) * 100)) : 0;
+
+  const formatTransactions = (items) => items
+    .slice(0, 5)
+    .map(item => `${item.user || "Demo user"} ₹${Number(item.amount) || 0}${item.description || item.note ? ` (${item.description || item.note})` : ""}`)
+    .join("; ");
+
+  return {
+    goalName: piggyData.name || suppliedFactSheet?.goalName || "Savings goal",
+    goalType: piggyData.type || suppliedFactSheet?.goalType || "Solo",
+    currentSaved,
+    target,
+    remaining,
+    percentComplete: Math.round(percentComplete * 10) / 10,
+    recentDeposits: formatTransactions(deposits) || "None",
+    recentWithdrawals: formatTransactions(withdrawals) || "None",
+    biggestContribution: deposits.reduce((largest, item) => Math.max(largest, Number(item.amount) || 0), 0),
+    members: Array.isArray(piggyData.members) ? piggyData.members.join(", ") : "Solo member",
+  };
+}
+
 /**
  * 📬 GENERATE PROGRESS SUMMARY LETTER
  */
-exports.generatePiggyLetter = onCall(async (request) => {
-  const piggyData = request.data;
-  if (!piggyData) {
-    throw new HttpsError("invalid-argument", "The function must be called with piggy data.");
+exports.generatePiggyLetter = onCall({ secrets: ["OPENAI_API_KEY"] }, async (request) => {
+  const piggyData = request.data?.piggy || request.data?.activePiggy || null;
+  const suppliedFactSheet = request.data?.factSheet || null;
+  if (!piggyData || typeof piggyData !== "object") {
+    throw new HttpsError("invalid-argument", "Provide a valid savings goal in the piggy field.");
   }
 
-  const recentDeposits = (piggyData.logs || [])
-    .filter(log => log.type === "deposit")
-    .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
-    .slice(0, 5)
-    .map(log => `- ${log.user}: ₹${log.amount}${log.note ? ` ("${log.note}")` : ""}`)
-    .join("\n");
+  const factSheet = buildFactSheet(piggyData, suppliedFactSheet);
+  const prompt = `Write a warm, concise PiggyLetter for a simulated PiggyLedger savings goal.
 
-  const progressPercent = Math.round(((piggyData.savedAmount || 0) / (piggyData.goal || 1)) * 100);
+STRICT FACT SHEET - USE ONLY THESE VALUES:
+Goal: ${factSheet.goalName}
+Mode: ${factSheet.goalType}
+Current saved: ₹${factSheet.currentSaved}
+Target: ₹${factSheet.target}
+Remaining: ₹${factSheet.remaining}
+Progress: ${factSheet.percentComplete}%
+Biggest contribution: ₹${factSheet.biggestContribution}
+Recent deposits: ${factSheet.recentDeposits || "None"}
+Recent withdrawals: ${factSheet.recentWithdrawals || "None"}
+Group members: ${factSheet.members || "Solo member"}
 
-  const prompt = `
-    Generate a highly energetic, playful financial savings progress letter written by an encouraging financial buddy named "Piggy".
-    
-    Goal Name: ${piggyData.name}
-    Target Goal Amount: ₹${piggyData.goal}
-    Current Total Savings: ₹${piggyData.savedAmount || 0}
-    Progress Percentage: ${progressPercent}%
-    
-    Recent Individual Contributions:
-    ${recentDeposits || "No recent deposits logged yet."}
-    
-    Write exactly 3 brief paragraphs:
-    1. Summary (A vibrant greeting acknowledging their current milestones)
-    2. Progress (Breakdown of how much closer they are to the goal)
-    3. Encouragement (A quirky action challenge to keep the streak going)
-    
-    Keep the tone retro, cute, and under 130 words total.
-  `;
+Return exactly 3 short paragraphs:
+1. A playful greeting and exact progress summary.
+2. Celebration of meaningful milestones only when supported by the fact sheet.
+3. One contextual, encouraging suggestion using the remaining amount.
+
+Do not invent transactions, balances, streaks, dates, or achievements. Keep it under 130 words.`;
 
   try {
     const client = getOpenAIClient();
@@ -66,11 +91,9 @@ exports.generatePiggyLetter = onCall(async (request) => {
       messages: [{ role: "user", content: prompt }],
       temperature: 0.7,
     });
-
-    return {
-      // 🌐 BUG #1 FIXED: Added proper array index accessor
-      letter: completion.choices.message.content
-    };
+    const letter = completion.choices?.[0]?.message?.content?.trim();
+    if (!letter) throw new HttpsError("internal", "OpenAI returned an empty Piggy Letter.");
+    return { letter, generatedAt: new Date().toISOString() };
   } catch (error) {
     console.error("OpenAI call failed:", error);
     if (error instanceof HttpsError) throw error;
@@ -81,16 +104,31 @@ exports.generatePiggyLetter = onCall(async (request) => {
 /**
  * 💬 🐷 RETRO MESSENGER CONVERSATION AGENT
  */
-exports.askPiggyAnything = onCall(async (request) => {
-  const { piggy, prompt: userPrompt } = request.data || {};
+exports.askPiggyAnything = onCall({ secrets: ["OPENAI_API_KEY"] }, async (request) => {
+  const { piggy, prompt: userPrompt, history } = request.data || {};
   
   if (!piggy || !userPrompt) {
     throw new HttpsError("invalid-argument", "The function must be called with an object containing both 'piggy' and 'prompt'.");
   }
+  if (typeof userPrompt !== "string" || userPrompt.trim().length === 0 || userPrompt.length > 2000) {
+    throw new HttpsError("invalid-argument", "The prompt must contain 1–2000 characters.");
+  }
 
-  const fullHistoryDump = (piggy.logs || [])
-    .map(log => `[${log.timestamp}] ${log.user} executed a ${log.type} of ₹${log.amount} (Note: "${log.note || 'None'}")`)
+  const factSheet = buildFactSheet(piggy);
+  const fullHistoryDump = (piggy.transactions || piggy.logs || [])
+    .filter(log => log && ["deposit", "withdraw", "fund"].includes(log.type))
+    .slice(0, 20)
+    .map(log => `[${log.timestamp || "unknown date"}] ${log.user || "Demo user"}: ${log.type} ₹${Number(log.amount) || 0} (${log.description || log.note || "No description"})`)
     .join("\n");
+  const boundedHistory = Array.isArray(history)
+    ? history
+      .filter(message => message && ["user", "assistant"].includes(message.role) && typeof message.content === "string")
+      .slice(-10)
+      .map(message => ({
+        role: message.role,
+        content: message.content.slice(0, 1500),
+      }))
+    : [];
 
   const systemInstructions = `
     You are "Piggy", a helpful, witty, and intelligent 90s retro desktop virtual pet assistant living inside a savings piggy bank software application.
@@ -98,11 +136,14 @@ exports.askPiggyAnything = onCall(async (request) => {
     Your goal is to answer specific user questions about their budget allocations, timeline forecasts, leaderboards, or metrics using ONLY the telemetry data file provided below.
     
     --- ACCOUNT SNAPSHOT TELEMETRY ---
-    Vault Workspace Title: ${piggy.name}
-    Vault Architecture Type: ${piggy.type}
-    Financial Saving Goal Target: ₹${piggy.goal}
-    Current Combined Ledger Balance: ₹${piggy.savedAmount || 0}
-    Registered Team Members/Contributors: ${piggy.members ? piggy.members.join(", ") : "Owner only"}
+    Vault Workspace Title: ${factSheet.goalName}
+    Vault Architecture Type: ${factSheet.goalType}
+    Financial Saving Goal Target: ₹${factSheet.target}
+    Current Combined Ledger Balance: ₹${factSheet.currentSaved}
+    Remaining: ₹${factSheet.remaining}
+    Progress: ${factSheet.percentComplete}%
+    Biggest contribution: ₹${factSheet.biggestContribution}
+    Registered Team Members/Contributors: ${factSheet.members || "Owner only"}
     
     --- COMPLETE HISTORICAL TRANSACTION LOG SHEET ---
     ${fullHistoryDump || "No financial actions have been logged yet on this sheet."}
@@ -121,15 +162,14 @@ exports.askPiggyAnything = onCall(async (request) => {
       model: "gpt-4o-mini",
       messages: [
         { role: "system", content: systemInstructions },
+        ...boundedHistory,
         { role: "user", content: userPrompt }
       ],
       temperature: 0.5,
     });
-
-    return {
-      // 🌐 BUG #1 FIXED: Added proper array index accessor
-      answer: completion.choices.message.content
-    };
+    const answer = completion.choices?.[0]?.message?.content?.trim();
+    if (!answer) throw new HttpsError("internal", "OpenAI returned an empty chat response.");
+    return { answer, generatedAt: new Date().toISOString() };
   } catch (error) {
     console.error("OpenAI Chat Engine execution crashed:", error);
     if (error instanceof HttpsError) throw error;
