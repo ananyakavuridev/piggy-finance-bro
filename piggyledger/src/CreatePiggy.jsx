@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import "./CreatePiggy.css";
-import { createGoalInviteCode, makeId } from "./demoStore";
+import { createGoalInviteCode, getDemoUserId, makeId } from "./demoStore";
 import { Field } from "./components/Common";
 import { isValidGoalDate, todayISO } from "./finance";
 
@@ -32,9 +32,13 @@ function CreatePiggy({
   const [selectedGroup, setSelectedGroup] = useState(piggyType === "Friends" ? friendGroups[0]?.id || "" : "");
   const [pendingChildren, setPendingChildren] = useState([]);
   const [newChildName, setNewChildName] = useState("");
-  const [organizer, setOrganizer] = useState(profileName);
   const [purpose, setPurpose] = useState("");
-  const [adminNames, setAdminNames] = useState("Maya, Arjun");
+  const adminRoster = [...new Set([
+    ...familyRoster.filter((member) => member.status === "accepted").map((member) => member.name),
+    ...friendGroups.flatMap((group) => group.members),
+    profileName,
+  ])].filter((member) => member !== profileName);
+  const [coAdminNames, setCoAdminNames] = useState(() => adminRoster.slice(0, 2));
   const [verificationDocuments, setVerificationDocuments] = useState(() => verificationDocumentLabels.map((label, index) => ({
     id: `verification-${index + 1}`,
     label,
@@ -58,6 +62,12 @@ function CreatePiggy({
     setMembers((current) => current.includes(member)
       ? current.filter((item) => item !== member)
       : [...current, member]);
+  };
+
+  const toggleCoAdmin = (member) => {
+    setCoAdminNames((current) => current.includes(member)
+      ? current.filter((item) => item !== member)
+      : current.length < 2 ? [...current, member] : current);
   };
 
   const selectFriendGroup = (groupId) => {
@@ -113,18 +123,16 @@ function CreatePiggy({
       setError("Choose between 2 and 6 sample members for a Friends goal.");
       return;
     }
-    const communityAdmins = piggyType === "Community / Cause"
-      ? adminNames.split(",").map((value) => value.trim()).filter(Boolean)
-      : [];
+    const communityAdmins = piggyType === "Community / Cause" ? [profileName, ...coAdminNames] : [];
     if (piggyType === "Community / Cause") {
-      if (!organizer.trim() || !purpose.trim()) {
-        setError("Add the organizer name and purpose of funds.");
+      if (!profileName.trim() || !purpose.trim()) {
+        setError("Add the purpose of funds.");
         return;
       }
-      if (communityAdmins.length < 2 || communityAdmins.length > 3 ||
+      if (coAdminNames.length < 1 || coAdminNames.length > 2 ||
         new Set(communityAdmins.map((value) => value.toLocaleLowerCase())).size !== communityAdmins.length ||
-        communityAdmins.some((value) => value.toLocaleLowerCase() === organizer.trim().toLocaleLowerCase())) {
-        setError("Add two or three distinct co-trustees/admins, separate from the organizer.");
+        coAdminNames.some((value) => !adminRoster.includes(value))) {
+        setError("Choose one or two distinct co-admins from the available demo roster.");
         return;
       }
       if (verificationStatus === "Simulated Verified" &&
@@ -141,12 +149,12 @@ function CreatePiggy({
       savedAmount: 0,
       date,
       type: piggyType,
-      members: piggyType === "Solo" ? [profileName] : piggyType === "Community / Cause" ? [organizer.trim(), ...communityAdmins] : members,
+      members: piggyType === "Solo" ? [profileName] : piggyType === "Community / Cause" ? [profileName, ...coAdminNames] : members,
       memberRecords: [
         ...(piggyType === "Community / Cause"
           ? [
-            { id: makeId("organizer"), name: organizer.trim(), role: "organizer", status: "accepted" },
-            ...communityAdmins.map((member) => ({ id: makeId("admin"), name: member, role: "trustee", status: "accepted" })),
+            { id: makeId("organizer"), name: profileName, role: "organizer", status: "accepted" },
+            ...coAdminNames.map((member) => ({ id: makeId("admin"), name: member, role: "trustee", status: "accepted" })),
           ]
           : members.map((member) => ({ id: makeId("member"), name: member, status: "accepted" }))),
         ...pendingChildren.map((child) => ({
@@ -159,7 +167,16 @@ function CreatePiggy({
       ],
       createdAt: new Date().toISOString(),
       community: piggyType === "Community / Cause"
-        ? { organizer: organizer.trim(), purpose: purpose.trim(), beneficiaryType, verificationStatus, surplusPolicy, admins: communityAdmins, verificationDocuments }
+        ? {
+          organizer: profileName,
+          purpose: purpose.trim(),
+          beneficiaryType,
+          verificationStatus,
+          surplusPolicy,
+          admins: communityAdmins,
+          adminIds: communityAdmins.map(getDemoUserId),
+          verificationDocuments,
+        }
         : null,
       generatedInvites: pendingChildren.map((child) => child.invite),
       familyRosterAdditions: pendingChildren.map((child) => ({
@@ -223,9 +240,21 @@ function CreatePiggy({
         {piggyType === "Community / Cause" && (
           <section className="community-fields">
             <h2>Cause details · Simulated Demo</h2>
-            <Field label="Organizer name" value={organizer} onChange={(event) => setOrganizer(event.target.value)} />
+            <Field label="Creator / lead admin · Simulated Demo" value={profileName} readOnly />
             <Field label="Purpose / use of funds" value={purpose} onChange={(event) => setPurpose(event.target.value)} />
-            <Field label="Co-Trustees / Admins (2-3 names, comma-separated)" value={adminNames} onChange={(event) => setAdminNames(event.target.value)} />
+            <fieldset className="verification-documents">
+              <legend>Designated admins · creator plus 1–2 co-admins</legend>
+              <p>Choose only from the saved demo roster. Two distinct admin approvals are required for disbursements.</p>
+              <div className="member-select-list">
+                {adminRoster.map((member) => (
+                  <label key={member} className="member-select">
+                    <input type="checkbox" checked={coAdminNames.includes(member)} onChange={() => toggleCoAdmin(member)} />
+                    <span>{member}</span>
+                  </label>
+                ))}
+              </div>
+              <small>{coAdminNames.length} co-admin{coAdminNames.length === 1 ? "" : "s"} selected</small>
+            </fieldset>
             <Field label="Beneficiary type">
               <select value={beneficiaryType} onChange={(event) => setBeneficiaryType(event.target.value)}>
                 <option>Organization</option>

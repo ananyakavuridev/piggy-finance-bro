@@ -17,6 +17,11 @@ export function isValidGoalDate(date, today = todayISO()) {
   return typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= today;
 }
 
+export function getDemoUserId(name) {
+  const slug = String(name || "demo-user").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return `demo-user-${slug || "unknown"}`;
+}
+
 export function shortDate(timestamp) {
   if (!timestamp) return "";
   const date = new Date(timestamp.length === 10 ? `${timestamp}T12:00:00` : timestamp);
@@ -48,6 +53,103 @@ export function getGoalStatus(goal, now = new Date()) {
     return { id: "overdue", label: "Needs attention" };
   }
   return { id: "on-track", label: "On track" };
+}
+
+function getActiveGoalMemberNames(goal) {
+  const names = Array.isArray(goal?.members) ? goal.members : [];
+  const acceptedNames = (goal?.memberRecords || [])
+    .filter((member) => member.status === "accepted" && member.name)
+    .map((member) => member.name);
+  const activeNames = acceptedNames.length
+    ? names.filter((name) => acceptedNames.some((accepted) => accepted.toLowerCase() === name.toLowerCase()))
+    : names;
+  return [...new Set(activeNames.map((name) => String(name).trim()).filter(Boolean))];
+}
+
+export function getEligibleApprovalVoters(goal, {
+  requesterId = null,
+  requesterRole = null,
+  familyRoster = [],
+} = {}) {
+  let names;
+  if (goal?.type === "Community / Cause") {
+    names = [...new Set((goal.community?.admins || []).filter(Boolean))];
+  } else if (goal?.type === "Family" && requesterRole === "child") {
+    names = familyRoster
+      .filter((member) => member.role === "parent" && member.status === "accepted")
+      .map((member) => member.name);
+  } else {
+    names = getActiveGoalMemberNames(goal);
+  }
+
+  const seenIds = new Set();
+  return names
+    .map((name) => ({ id: getDemoUserId(name), name }))
+    .filter((member) => {
+      if (!member.name || member.id === requesterId || seenIds.has(member.id)) return false;
+      seenIds.add(member.id);
+      return true;
+    });
+}
+
+export function getRequiredApprovals(goal, requesterId = null, requesterRole = null) {
+  if (goal?.type === "Community / Cause") return 2;
+  if (goal?.type === "Family" && requesterRole === "child") return 1;
+
+  const activeMembers = getActiveGoalMemberNames(goal).map((name) => getDemoUserId(name));
+  const otherCount = activeMembers.filter((id) => !requesterId || id !== requesterId).length;
+  let memberCount = activeMembers.length;
+  if (requesterId && activeMembers.includes(requesterId) && otherCount >= 2) memberCount -= 1;
+  const strictMajority = Math.floor(memberCount / 2) + 1;
+  return Math.max(1, Math.min(strictMajority, otherCount || activeMembers.length));
+}
+
+export function isCommunityAdmin(goal, profile) {
+  if (goal?.type !== "Community / Cause" || !profile) return false;
+  const profileId = typeof profile === "string" ? profile : profile.id;
+  const profileName = typeof profile === "string" ? profile : profile.name;
+  const adminIds = goal.community?.adminIds || (goal.community?.admins || []).map(getDemoUserId);
+  return adminIds.includes(profileId) ||
+    (profileName && (goal.community?.admins || []).includes(profileName));
+}
+
+export function getHomeUrgencyNudges(goals = [], now = new Date()) {
+  const today = todayISO(now);
+  const todayParts = today.split("-").map(Number);
+  const todayUtc = Date.UTC(todayParts[0], todayParts[1] - 1, todayParts[2]);
+  const nudges = [];
+
+  for (const goal of Array.isArray(goals) ? goals : []) {
+    const progress = goalProgress(goal);
+    if (goal.closed || progress >= 100 || Number(goal.goal) <= 0) continue;
+
+    if (goal.date && goal.date < today) {
+      nudges.push({ type: "overdue", goal, remaining: Math.max(0, Number(goal.goal) - Number(goal.savedAmount || 0)) });
+      continue;
+    }
+
+    if (goal.date) {
+      const [year, month, day] = goal.date.split("-").map(Number);
+      const daysRemaining = Math.round((Date.UTC(year, month - 1, day) - todayUtc) / 86400000);
+      if (daysRemaining >= 0 && daysRemaining <= 7) {
+        nudges.push({ type: "deadline-near", goal, daysRemaining });
+        continue;
+      }
+    }
+
+    if (progress >= 80) {
+      nudges.push({
+        type: "almost-there",
+        goal,
+        remaining: Math.max(0, Number(goal.goal) - Number(goal.savedAmount || 0)),
+      });
+    }
+  }
+
+  const priority = { overdue: 0, "deadline-near": 1, "almost-there": 2 };
+  return nudges.sort((first, second) =>
+    priority[first.type] - priority[second.type] ||
+    (first.daysRemaining ?? 0) - (second.daysRemaining ?? 0));
 }
 
 export const DEMO_TRANSACTION_CAP = 50000;

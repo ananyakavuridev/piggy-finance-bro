@@ -28,9 +28,18 @@ import {
   validateDemoTransaction,
   createGoalInviteCode,
   redeemGoalInvite,
-  revokeGoalInvite,
+  createWithdrawalRequest,
+  recordApprovalVote,
+  updateCommunityPolicy,
+  removeCommunityMember,
+  createCommunityGoalInvite,
+  revokeGoalInviteAs,
+  updateGoalDeadline,
+  updateCommunityVerificationDocument,
+  markCommunityGoalVerified,
+  resolveCommunityMemberRequest,
 } from "./demoStore";
-import { getAmlReviewFlag, isValidGoalDate } from "./finance";
+import { getAmlReviewFlag, isCommunityAdmin } from "./finance";
 import { useSound } from "./useSound";
 
 const primaryNav = [
@@ -69,6 +78,10 @@ function getDemoUserOptions(state, role) {
   } else {
     state.goals.filter((goal) => ["Family", "Friends"].includes(goal.type))
       .forEach((goal) => goal.members.forEach((name) => add(name)));
+    state.goals.filter((goal) => goal.type === "Community / Cause")
+      .forEach((goal) => goal.members
+        .filter((name) => !(goal.community?.admins || []).includes(name))
+        .forEach(add));
   }
   if (!options.size) add(state.profile.name);
   return [...options.values()];
@@ -235,7 +248,10 @@ function App() {
     goal.community?.verificationDocuments?.length === 3 &&
     goal.community.verificationDocuments.every((document) => document.checked && document.filename);
 
-  const enqueueWithdrawal = (goal, amount, { reason = "", closeGoal = false, approvalType } = {}) => {
+  const canManageCommunityGoal = (goal, profile = state.profile) =>
+    goal?.type !== "Community / Cause" || isCommunityAdmin(goal, profile);
+
+  const enqueueWithdrawal = (goal, amount, { reason = "", closeGoal = false } = {}) => {
     if (!reason.trim()) return { error: "A reason note is required for every simulated withdrawal." };
     if (Number(amount) > 50000 && !reason.trim()) return { error: "A reason note is required for high-value withdrawals." };
     if (goal.type === "Community / Cause" && !reason.trim()) {
@@ -244,32 +260,25 @@ function App() {
     if (goal.type === "Community / Cause" && !communityDocumentsChecked(goal)) {
       return { error: "Pending Verification · Complete the document checklist before requesting a disbursement." };
     }
-    if (goal.type === "Community / Cause" && state.profile.name !== goal.community?.organizer) {
-      return { error: "Only the named organizer can request a Community / Cause disbursement." };
-    }
-    if (goal.type === "Friends" && !goal.members.includes(state.profile.name)) {
-      return { error: "Only a listed goal member can request a Friends withdrawal." };
+    if (["Friends", "Family"].includes(goal.type) && !goal.members.includes(state.profile.name)) {
+      return { error: "Only a listed goal member can request a group withdrawal." };
     }
     if (state.pendingApprovals.some((item) => item.status === "pending" &&
-      item.type === approvalType && item.goalId === goal.id && item.requestedBy === state.profile.name &&
+      item.goalId === goal.id && item.requestedById === state.profile.id &&
       Number(item.amount) === Number(amount))) {
       return { error: "An identical request is already waiting for approval." };
     }
-    const approval = {
-      id: makeId("approval"),
-      type: approvalType,
+    const result = createWithdrawalRequest(state, {
       goalId: goal.id,
-      goalName: goal.name,
       amount,
       reason: reason.trim(),
-      closeGoal,
       requestedBy: state.profile.name,
       requestedById: state.profile.id,
       requestedRole: state.profile.role,
-      status: "pending",
-      createdAt: new Date().toISOString(),
-    };
-    updateState((current) => ({ ...current, pendingApprovals: [approval, ...(current.pendingApprovals || [])] }));
+      closeGoal,
+    });
+    if (result.error) return { error: result.error };
+    updateState(result.state);
     setShowApprovals(true);
     return { pending: true, error: null };
   };
@@ -281,12 +290,9 @@ function App() {
     if (!validation.valid) return { error: validation.error };
 
     if (goal.type === "Community / Cause") {
-      return enqueueWithdrawal(goal, amount, { reason, approvalType: "community_disbursement" });
+      return enqueueWithdrawal(goal, amount, { reason });
     }
-    if (goal.type === "Friends") return enqueueWithdrawal(goal, amount, { reason, approvalType: "friends_withdrawal" });
-    if (goal.type === "Family") {
-      return enqueueWithdrawal(goal, amount, { reason, approvalType: "family_withdrawal" });
-    }
+    if (goal.type === "Friends" || goal.type === "Family") return enqueueWithdrawal(goal, amount, { reason });
     return executeWithdrawal(goal, amount, { reason });
   };
 
@@ -328,12 +334,15 @@ function App() {
   const closeGoal = (goal, reason = "") => {
     if (state.profile.role === "child" && goal.type !== "Family") return { error: "Child demo profiles can only participate in Family goals." };
     if (goal.savedAmount <= 0) {
+      if (goal.type === "Community / Cause" && !canManageCommunityGoal(goal)) {
+        return { error: "Admin-only control: only a designated admin can close an empty Community / Cause goal." };
+      }
       updateState((current) => ({ ...current, goals: current.goals.map((item) => item.id === goal.id ? { ...item, closed: true } : item) }));
       return { error: null };
     }
-    if (goal.type === "Community / Cause") return enqueueWithdrawal(goal, goal.savedAmount, { reason, closeGoal: true, approvalType: "community_disbursement" });
-    if (goal.type === "Friends") return enqueueWithdrawal(goal, goal.savedAmount, { reason, closeGoal: true, approvalType: "friends_withdrawal" });
-    if (goal.type === "Family") return enqueueWithdrawal(goal, goal.savedAmount, { reason, closeGoal: true, approvalType: "family_withdrawal" });
+    if (goal.type === "Community / Cause" || goal.type === "Friends" || goal.type === "Family") {
+      return enqueueWithdrawal(goal, goal.savedAmount, { reason, closeGoal: true });
+    }
     return executeWithdrawal(goal, goal.savedAmount, { closeGoal: true, reason });
   };
 
@@ -342,17 +351,21 @@ function App() {
     if (!goal) return { error: "Choose an existing goal first." };
     if (state.profile.role === "child") return { error: "Child demo profiles cannot generate Goal Invite Codes." };
     if (goal.type === "Family" && state.profile.role !== "parent") return { error: "Only a Parent can invite a child to a Family goal." };
-    if (goal.type === "Community / Cause" &&
-      state.profile.name !== goal.community?.organizer &&
-      !goal.community?.admins?.includes(state.profile.name)) {
-      return { error: "Only the organizer or a designated admin can issue a Community / Cause trustee code." };
+    if (goal.type === "Community / Cause" && !canManageCommunityGoal(goal)) {
+      return { error: "Admin-only control: only a designated admin can issue a Community / Cause Goal Invite Code." };
     }
-    if (goal.type === "Community / Cause" && (goal.community.admins || []).length >= 3) {
+    if (goal.type === "Community / Cause" && inviteRole === "trustee" && (goal.community.admins || []).length >= 3) {
       return { error: "This Community / Cause already has the maximum of three designated admins." };
     }
     if (goal.type === "Family" && !memberName.trim()) return { error: "Enter the child name before generating a code." };
 
     try {
+      if (goal.type === "Community / Cause") {
+        const result = createCommunityGoalInvite(state, goalId, state.profile, inviteRole);
+        if (result.error) return { error: result.error };
+        updateState(result.state);
+        return { code: result.invite.code };
+      }
       const invite = createGoalInviteCode({
         goalId,
         goalType: goal.type,
@@ -382,15 +395,7 @@ function App() {
   };
 
   const revokeInvite = (inviteId) => {
-    const invite = state.inviteCodes.find((item) => item.id === inviteId);
-    const goal = state.goals.find((item) => item.id === invite?.goalId);
-    const permitted = goal?.type === "Family"
-      ? state.profile.role === "parent"
-      : goal?.type === "Community / Cause"
-        ? state.profile.name === goal.community?.organizer || goal.community?.admins?.includes(state.profile.name)
-        : ["member", "parent"].includes(state.profile.role);
-    if (!permitted) return { error: "The active demo role cannot revoke this code." };
-    const result = revokeGoalInvite(state, inviteId);
+    const result = revokeGoalInviteAs(state, inviteId, state.profile);
     if (!result.error) updateState(result.state);
     return { error: result.error };
   };
@@ -407,38 +412,27 @@ function App() {
   };
 
   const updateCommunityDocument = (goalId, documentId, changes) => {
-    updateState((current) => ({
-      ...current,
-      goals: current.goals.map((goal) => goal.id === goalId && goal.community
-        ? {
-          ...goal,
-          community: {
-            ...goal.community,
-            verificationDocuments: goal.community.verificationDocuments.map((document) =>
-              document.id === documentId ? { ...document, ...changes } : document),
-          },
-        }
-        : goal),
-    }));
+    const result = updateCommunityVerificationDocument(state, goalId, documentId, changes, state.profile);
+    if (!result.error) updateState(result.state);
+    return { error: result.error };
   };
 
   const markCommunityVerified = (goalId) => {
-    const goal = state.goals.find((item) => item.id === goalId);
-    if (!goal || goal.community?.verificationDocuments?.length !== 3 ||
-      !goal.community.verificationDocuments.every((document) => document.checked && document.filename)) {
-      return { error: "Complete all three filename checkboxes before marking this goal Simulated Verified." };
-    }
-    if (state.profile.name !== goal.community.organizer &&
-      !goal.community.admins.includes(state.profile.name)) {
-      return { error: "Only the organizer or a designated admin can update this demo verification status." };
-    }
-    updateState((current) => ({
-      ...current,
-      goals: current.goals.map((item) => item.id === goalId
-        ? { ...item, community: { ...item.community, verificationStatus: "Simulated Verified" } }
-        : item),
-    }));
-    return { error: null };
+    const result = markCommunityGoalVerified(state, goalId, state.profile);
+    if (!result.error) updateState(result.state);
+    return { error: result.error };
+  };
+
+  const editCommunityPolicy = (goalId, policy) => {
+    const result = updateCommunityPolicy(state, goalId, policy, state.profile.id);
+    if (!result.error) updateState(result.state);
+    return { error: result.error };
+  };
+
+  const removeCommunityGoalMember = (goalId, memberId) => {
+    const result = removeCommunityMember(state, goalId, memberId, state.profile.id);
+    if (!result.error) updateState(result.state);
+    return { error: result.error };
   };
 
   const resolveApproval = (approvalId, approved) => {
@@ -450,14 +444,18 @@ function App() {
         ? state.profile.role === "parent"
         : goal?.type === "Friends"
           ? ["member", "parent"].includes(state.profile.role) && goal.members.includes(state.profile.name)
-          : state.profile.role === "reviewer" && goal?.community?.admins?.includes(state.profile.name);
+          : isCommunityAdmin(goal, state.profile);
       if (!roleAllowed) {
         setApprovalNotice("A different eligible demo group member or designated admin must review this join request.");
         return;
       }
-      if (approved && goal?.type === "Community / Cause" &&
-        approval.member.role === "trustee" && (goal.community.admins || []).length >= 3) {
-        setApprovalNotice("This Community / Cause already has the maximum of three designated admins.");
+      if (goal?.type === "Community / Cause") {
+        const result = resolveCommunityMemberRequest(state, approvalId, state.profile, approved);
+        if (result.error) {
+          setApprovalNotice(result.error);
+          return;
+        }
+        updateState(result.state);
         return;
       }
       updateState((current) => ({
@@ -468,9 +466,6 @@ function App() {
             ...item,
             memberRecords: (item.memberRecords || []).map((member) => member.id === approval.member.id ? { ...member, status: approved ? "accepted" : "declined" } : member),
             members: approved && !item.members.includes(approval.member.name) ? [...item.members, approval.member.name] : item.members,
-            ...(approved && item.type === "Community / Cause" && approval.member.role === "trustee"
-              ? { community: { ...item.community, admins: [...(item.community.admins || []), approval.member.name] } }
-              : {}),
           }
           : item),
         familyRoster: current.familyRoster.map((member) => member.id === approval.member.id ? { ...member, status: approved ? "accepted" : "declined" } : member),
@@ -481,41 +476,34 @@ function App() {
       ? approval.requestedRole === "child"
         ? state.profile.role === "parent"
         : ["member", "parent"].includes(state.profile.role) &&
-          goal?.members.includes(state.profile.name) && state.profile.id !== approval.requestedById
+          goal?.members.includes(state.profile.name)
       : approval.type === "friends_withdrawal"
-        ? ["member", "parent"].includes(state.profile.role) && goal?.members.includes(state.profile.name) && state.profile.id !== approval.requestedById
+        ? ["member", "parent"].includes(state.profile.role) && goal?.members.includes(state.profile.name)
         : approval.type === "community_disbursement"
-          ? state.profile.role === "reviewer" && goal?.community?.admins?.includes(state.profile.name) &&
-            state.profile.id !== approval.requestedById && communityDocumentsChecked(goal)
+          ? isCommunityAdmin(goal, state.profile) && communityDocumentsChecked(goal)
           : false;
-    if (!roleAllowed) {
+    if (!roleAllowed || !(approval.eligibleVoterIds || []).includes(state.profile.id)) {
       setApprovalNotice(approval.type === "community_disbursement"
-        ? "A different demo profile must act as Reviewer for dual control."
-        : "This demo role cannot resolve this request.");
+        ? "Admin-only control: a different designated Community / Cause admin must vote."
+        : "This demo profile is not an eligible voter for the request.");
       return;
     }
-    let approvalSignatures = [...new Map((approval.approvals || []).map((signature) => [signature.userId, signature])).values()];
-    if (approval.type === "community_disbursement" && approved) {
-      if (approvalSignatures.some((item) => item.userId === state.profile.id)) {
-        setApprovalNotice("Each designated admin can approve this disbursement only once.");
-        return;
-      }
-      approvalSignatures = [...approvalSignatures, {
-        userId: state.profile.id,
-        name: state.profile.name,
-        approvedAt: new Date().toISOString(),
-      }];
-      if (approvalSignatures.length < 2) {
-        updateState((current) => ({
-          ...current,
-          pendingApprovals: current.pendingApprovals.map((item) => item.id === approvalId
-            ? { ...item, approvals: approvalSignatures }
-            : item),
-        }));
-        setApprovalNotice("1 of 2 distinct admin approvals recorded. Switch to another designated admin to complete the request.");
-        return;
-      }
+    const voteResult = recordApprovalVote(state, approvalId, state.profile.id, approved);
+    if (voteResult.error) {
+      setApprovalNotice(voteResult.error);
+      return;
     }
+    const votedRequest = voteResult.request;
+    if (!approved || votedRequest.status !== "ready") {
+      updateState(voteResult.state);
+      setApprovalNotice(votedRequest.status === "declined"
+        ? "The request was declined after the eligible voters' majority decision."
+        : approved
+          ? `${votedRequest.approvals.length} / ${votedRequest.requiredApprovals} approvals recorded.`
+          : `${votedRequest.rejections.length} rejection recorded · Simulated Demo.`);
+      return;
+    }
+
     let transaction = null;
     if (approved && goal) {
       const validation = validateDemoTransaction(state, {
@@ -557,15 +545,14 @@ function App() {
       const nextApprovals = current.pendingApprovals.map((item) => item.id === approvalId
         ? {
           ...item,
-          status: approved ? "approved" : "declined",
+          status: "approved",
           resolvedAt: new Date().toISOString(),
-          reviewedBy: approval.type === "community_disbursement"
-            ? approvalSignatures.map((signature) => signature.name)
-            : current.profile.name,
-          approvals: approval.type === "community_disbursement" ? approvalSignatures : item.approvals,
+          reviewedBy: votedRequest.approvals.map((voterId) =>
+            votedRequest.eligibleVoters.find((voter) => voter.id === voterId)?.name || voterId),
+          approvals: votedRequest.approvals,
+          rejections: votedRequest.rejections,
         }
         : item);
-      if (!approved) return { ...current, pendingApprovals: nextApprovals };
 
       return {
         ...current,
@@ -588,13 +575,9 @@ function App() {
   };
 
   const extendGoalDeadline = (goalId, date) => {
-    if (!isValidGoalDate(date)) return { error: "Choose today or a future date for this simulated goal." };
-    if (!state.goals.some((goal) => goal.id === goalId)) return { error: "That savings goal is no longer available." };
-    updateState((current) => ({
-      ...current,
-      goals: current.goals.map((goal) => goal.id === goalId ? { ...goal, date } : goal),
-    }));
-    return { error: null };
+    const result = updateGoalDeadline(state, goalId, date, state.profile);
+    if (!result.error) updateState(result.state);
+    return { error: result.error };
   };
 
   if (stage === "landing") {
@@ -657,18 +640,23 @@ function App() {
       if (approvalGoal?.type === "Family") return state.profile.role === "parent";
       if (approvalGoal?.type === "Friends") return ["member", "parent"].includes(state.profile.role) &&
         approvalGoal.members.includes(state.profile.name);
-      return state.profile.role === "reviewer" && approvalGoal?.community?.admins?.includes(state.profile.name);
+      return isCommunityAdmin(approvalGoal, state.profile);
     }
     if (approval.type === "family_withdrawal") {
-      if (approval.requestedRole === "child") return state.profile.role === "parent";
+      if (approval.requestedRole === "child") return state.profile.role === "parent" &&
+        approval.eligibleVoterIds?.includes(state.profile.id) &&
+        ![...(approval.approvals || []), ...(approval.rejections || [])].includes(state.profile.id);
       return ["member", "parent"].includes(state.profile.role) && approvalGoal?.members.includes(state.profile.name) &&
-        state.profile.id !== approval.requestedById;
+        approval.eligibleVoterIds?.includes(state.profile.id) &&
+        ![...(approval.approvals || []), ...(approval.rejections || [])].includes(state.profile.id);
     }
     if (approval.type === "friends_withdrawal") return ["member", "parent"].includes(state.profile.role) &&
-      approvalGoal?.members.includes(state.profile.name) && state.profile.id !== approval.requestedById;
-    return approval.type === "community_disbursement" && state.profile.role === "reviewer" &&
-      approvalGoal?.community?.admins?.includes(state.profile.name) &&
-      state.profile.id !== approval.requestedById && communityDocumentsChecked(approvalGoal);
+      approvalGoal?.members.includes(state.profile.name) && approval.eligibleVoterIds?.includes(state.profile.id) &&
+      ![...(approval.approvals || []), ...(approval.rejections || [])].includes(state.profile.id);
+    return approval.type === "community_disbursement" && isCommunityAdmin(approvalGoal, state.profile) &&
+      approval.eligibleVoterIds?.includes(state.profile.id) &&
+      ![...(approval.approvals || []), ...(approval.rejections || [])].includes(state.profile.id) &&
+      communityDocumentsChecked(approvalGoal);
   };
 
   return (
@@ -727,7 +715,18 @@ function App() {
 
         <main className="app-content">
           {activeView === "home" && (
-            <HomeView state={scopedState} role={roleLabel} activeGoal={currentGoal} celebrationKey={celebrationKey} onOpenGoals={() => navigate("goals")} onOpenGoal={openGoal} onOpenLetter={() => navigate("letter")} />
+            <HomeView
+              state={scopedState}
+              role={roleLabel}
+              activeGoal={currentGoal}
+              celebrationKey={celebrationKey}
+              onOpenGoals={() => navigate("goals")}
+              onOpenGoal={openGoal}
+              onOpenLetter={() => navigate("letter")}
+              onDeposit={depositToGoal}
+              onExtendDeadline={extendGoalDeadline}
+              canManageGoal={canManageCommunityGoal}
+            />
           )}
           {activeView === "goals" && (
             <GoalsView
@@ -738,6 +737,7 @@ function App() {
               onExtendDeadline={extendGoalDeadline}
               onCloseGoal={closeGoal}
               onRedeemInvite={redeemInvite}
+              canManageGoal={canManageCommunityGoal}
             />
           )}
           {activeView === "dashboard" && currentGoal && (
@@ -761,6 +761,9 @@ function App() {
                 onRevokeInvite={revokeInvite}
                 onUpdateCommunityDocument={updateCommunityDocument}
                 onVerifyCommunity={markCommunityVerified}
+                onUpdateCommunityPolicy={editCommunityPolicy}
+                onRemoveCommunityMember={removeCommunityGoalMember}
+                canManageCommunity={canManageCommunityGoal(currentGoal)}
                 celebrationKey={celebrationKey}
               />
             </div>
@@ -850,8 +853,15 @@ function App() {
                 <strong>{approval.type === "member_join" ? "Join request" : approval.type === "community_disbursement" ? "Pending Community Disbursement" : "Pending withdrawal"}</strong>
                 <span>{approval.goalName} · {approval.requestedBy}{approval.amount ? ` · ₹${approval.amount}` : ""}</span>
                 {approval.reason && <span>Reason: {approval.reason}</span>}
-                {approval.type === "community_disbursement" && (
-                  <span>Admin approvals: {approval.approvals?.length || 0}/2{approval.approvals?.length ? ` · ${approval.approvals.map((item) => item.name).join(", ")}` : ""} · Simulated Demo</span>
+                {approval.type !== "member_join" && (
+                  <span>
+                    {approval.approvals?.length || 0} / {approval.requiredApprovals || 1} approvals needed ·
+                    {" "}Approved by: {(approval.approvals || []).map((voterId) =>
+                      approval.eligibleVoters?.find((voter) => voter.id === voterId)?.name || voterId).join(", ") || "no one yet"}
+                    {(approval.rejections || []).length > 0 && ` · Rejected by: ${approval.rejections.map((voterId) =>
+                      approval.eligibleVoters?.find((voter) => voter.id === voterId)?.name || voterId).join(", ")}`}
+                    {" "}· Simulated Demo
+                  </span>
                 )}
                 {approval.type === "member_join" && approval.member?.demoId && <span>{approval.member.demoId} · Simulated Demo</span>}
               </div>
@@ -864,7 +874,18 @@ function App() {
                     {approval.type === "member_join" ? "Decline" : "Decline request"}
                   </button>
                 </div>
-              ) : <span className="approval-wait">{approval.type === "community_disbursement" ? "Requires a different designated admin" : approval.type === "friends_withdrawal" ? "Requires another goal member" : approval.requestedRole === "child" ? "Waiting for a Parent" : "Waiting for another Family member"}</span>}
+              ) : <span className="approval-wait">
+                {[...(approval.approvals || []), ...(approval.rejections || [])].includes(state.profile.id)
+                  ? "Your vote is already recorded"
+                  : approval.type === "community_disbursement"
+                    ? "Admin-only control · Waiting for a different designated admin"
+                    : approval.type === "member_join" &&
+                      state.goals.find((goal) => goal.id === approval.goalId)?.type === "Community / Cause"
+                      ? "Admin-only control · A designated admin must review"
+                      : approval.type === "friends_withdrawal"
+                        ? "Waiting for an eligible goal member"
+                        : approval.requestedRole === "child" ? "Waiting for a Parent" : "Waiting for an eligible Family member"}
+              </span>}
             </article>
           )          ) : <p className="approval-empty">No pending approvals right now.</p>}
         </Modal>

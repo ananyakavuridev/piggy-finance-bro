@@ -1,4 +1,13 @@
-import { DEMO_TRANSACTION_CAP } from "./finance";
+import {
+  DEMO_TRANSACTION_CAP,
+  getDemoUserId,
+  getEligibleApprovalVoters,
+  getRequiredApprovals,
+  isCommunityAdmin,
+  isValidGoalDate,
+} from "./finance";
+
+export { getDemoUserId } from "./finance";
 
 export const DEMO_STORE_KEY = "piggyledger-demo-v2";
 
@@ -25,11 +34,6 @@ export function makeId(prefix = "demo") {
     return `${prefix}-${globalThis.crypto.randomUUID()}`;
   }
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-export function getDemoUserId(name) {
-  const slug = String(name || "demo-user").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-  return `demo-user-${slug || "unknown"}`;
 }
 
 export function makeTransaction({
@@ -101,6 +105,228 @@ export function appendTransaction(state, transaction) {
   return [...state.transactions, transaction];
 }
 
+export function createWithdrawalRequest(state, {
+  goalId,
+  amount,
+  reason,
+  requestedBy,
+  requestedById,
+  requestedRole,
+  closeGoal = false,
+}) {
+  const goal = state.goals.find((item) => item.id === goalId);
+  if (!goal) return { state, request: null, error: "That savings goal is no longer available." };
+
+  const voterOptions = { requesterId: requestedById, requesterRole: requestedRole, familyRoster: state.familyRoster || [] };
+  const eligibleVoters = getEligibleApprovalVoters(goal, voterOptions);
+  const requiredApprovals = getRequiredApprovals(goal, requestedById, requestedRole);
+  if (eligibleVoters.length < requiredApprovals) {
+    return {
+      state,
+      request: null,
+      error: goal.type === "Community / Cause"
+        ? "Two designated admins who are not the requester are needed. A non-admin can submit this request, or add a third admin."
+        : "At least one other eligible group member is needed to review this request.",
+    };
+  }
+
+  const request = {
+    id: makeId("approval"),
+    type: goal.type === "Family" ? "family_withdrawal" : goal.type === "Friends" ? "friends_withdrawal" : "community_disbursement",
+    goalId: goal.id,
+    goalName: goal.name,
+    amount: Number(amount),
+    reason: String(reason || "").trim(),
+    requestedBy,
+    requestedById,
+    requestedRole,
+    closeGoal,
+    status: "pending",
+    approvals: [],
+    rejections: [],
+    eligibleVoters,
+    eligibleVoterIds: eligibleVoters.map((voter) => voter.id),
+    requiredApprovals,
+    createdAt: new Date().toISOString(),
+  };
+  return {
+    state: { ...state, pendingApprovals: [...(state.pendingApprovals || []), request] },
+    request,
+    error: null,
+  };
+}
+
+export function recordApprovalVote(state, approvalId, voterId, approved) {
+  const request = (state.pendingApprovals || []).find((item) => item.id === approvalId);
+  if (!request || request.status !== "pending" || request.type === "member_join") {
+    return { state, request: null, error: "This simulated approval request is no longer pending." };
+  }
+  if (!(request.eligibleVoterIds || []).includes(voterId)) {
+    return { state, request, error: "This demo profile is not an eligible voter for the request." };
+  }
+  const goal = state.goals.find((item) => item.id === request.goalId);
+  if (request.type === "community_disbursement" && !isCommunityAdmin(goal, { id: voterId })) {
+    return { state, request, error: "Admin-only control: only a currently designated admin can vote on this disbursement." };
+  }
+  if ([...(request.approvals || []), ...(request.rejections || [])].includes(voterId)) {
+    return { state, request, error: "This demo profile has already voted on this request." };
+  }
+
+  const approvals = approved ? [...(request.approvals || []), voterId] : [...(request.approvals || [])];
+  const rejections = approved ? [...(request.rejections || [])] : [...(request.rejections || []), voterId];
+  const required = Number(request.requiredApprovals) || 1;
+  const remaining = request.eligibleVoterIds.length - approvals.length - rejections.length;
+  const status = approvals.length >= required
+    ? "ready"
+    : approvals.length + remaining < required
+      ? "declined"
+      : "pending";
+  const updatedRequest = { ...request, approvals, rejections, status };
+  return {
+    state: {
+      ...state,
+      pendingApprovals: state.pendingApprovals.map((item) => item.id === approvalId ? updatedRequest : item),
+    },
+    request: updatedRequest,
+    error: null,
+  };
+}
+
+export function updateCommunityPolicy(state, goalId, policy, actorId) {
+  const allowedPolicies = ["Refund to wallet", "Extend deadline", "Transfer to backup cause"];
+  const goal = state.goals.find((item) => item.id === goalId);
+  if (!goal || goal.type !== "Community / Cause") return { state, error: "That Community / Cause goal is unavailable." };
+  if (!isCommunityAdmin(goal, { id: actorId })) return { state, error: "Only a designated admin can edit this Community / Cause policy." };
+  if (!allowedPolicies.includes(policy)) return { state, error: "Choose a valid simulated surplus policy." };
+  return {
+    state: {
+      ...state,
+      goals: state.goals.map((item) => item.id === goalId
+        ? { ...item, community: { ...item.community, surplusPolicy: policy } }
+        : item),
+    },
+    error: null,
+  };
+}
+
+export function updateGoalDeadline(state, goalId, date, actor) {
+  const goal = state.goals.find((item) => item.id === goalId);
+  if (!goal) return { state, error: "That savings goal is no longer available." };
+  if (!isValidGoalDate(date)) return { state, error: "Choose today or a future date for this simulated goal." };
+  if (goal.type === "Community / Cause" && !isCommunityAdmin(goal, actor)) {
+    return { state, error: "Admin-only control: only a designated admin can edit this Community / Cause deadline." };
+  }
+  return {
+    state: { ...state, goals: state.goals.map((item) => item.id === goalId ? { ...item, date } : item) },
+    error: null,
+  };
+}
+
+export function updateCommunityVerificationDocument(state, goalId, documentId, changes, actor) {
+  const goal = state.goals.find((item) => item.id === goalId);
+  if (!goal || goal.type !== "Community / Cause") return { state, error: "That Community / Cause goal is unavailable." };
+  if (!isCommunityAdmin(goal, actor)) return { state, error: "Admin-only control: only a designated admin can update verification metadata." };
+  return {
+    state: {
+      ...state,
+      goals: state.goals.map((item) => item.id === goalId
+        ? {
+          ...item,
+          community: {
+            ...item.community,
+            verificationDocuments: (item.community.verificationDocuments || []).map((document) =>
+              document.id === documentId ? { ...document, ...changes } : document),
+          },
+        }
+        : item),
+    },
+    error: null,
+  };
+}
+
+export function markCommunityGoalVerified(state, goalId, actor) {
+  const goal = state.goals.find((item) => item.id === goalId);
+  if (!goal || goal.type !== "Community / Cause") return { state, error: "That Community / Cause goal is unavailable." };
+  if (!isCommunityAdmin(goal, actor)) return { state, error: "Admin-only control: only a designated admin can update this demo verification status." };
+  if (goal.community?.verificationDocuments?.length !== 3 ||
+    !goal.community.verificationDocuments.every((document) => document.checked && document.filename)) {
+    return { state, error: "Complete all three filename checkboxes before marking this goal Simulated Verified." };
+  }
+  return {
+    state: {
+      ...state,
+      goals: state.goals.map((item) => item.id === goalId
+        ? { ...item, community: { ...item.community, verificationStatus: "Simulated Verified" } }
+        : item),
+    },
+    error: null,
+  };
+}
+
+export function removeCommunityMember(state, goalId, memberId, actorId) {
+  const goal = state.goals.find((item) => item.id === goalId);
+  if (!goal || goal.type !== "Community / Cause") return { state, error: "That Community / Cause goal is unavailable." };
+  if (!isCommunityAdmin(goal, { id: actorId })) return { state, error: "Only a designated admin can remove Community / Cause members." };
+  const member = (goal.memberRecords || []).find((item) => item.id === memberId);
+  if (!member) return { state, error: "That member is no longer part of this goal." };
+  if (isCommunityAdmin(goal, { id: getDemoUserId(member.name), name: member.name })) {
+    return { state, error: "Designated admins cannot be removed through the member roster." };
+  }
+  return {
+    state: {
+      ...state,
+      goals: state.goals.map((item) => item.id === goalId
+        ? {
+          ...item,
+          members: item.members.filter((name) => name !== member.name),
+          memberRecords: item.memberRecords.filter((record) => record.id !== memberId),
+        }
+        : item),
+    },
+    error: null,
+  };
+}
+
+export function resolveCommunityMemberRequest(state, approvalId, actor, approved) {
+  const approval = (state.pendingApprovals || []).find((item) => item.id === approvalId && item.type === "member_join" && item.status === "pending");
+  const goal = state.goals.find((item) => item.id === approval?.goalId);
+  if (!approval || goal?.type !== "Community / Cause") {
+    return { state, error: "That Community / Cause join request is no longer pending." };
+  }
+  if (!isCommunityAdmin(goal, actor)) {
+    return { state, error: "Admin-only control: only a designated admin can review this join request." };
+  }
+  if (approved && approval.member?.role === "trustee" && (goal.community?.admins || []).length >= 3) {
+    return { state, error: "This Community / Cause already has the maximum of three designated admins." };
+  }
+  return {
+    state: {
+      ...state,
+      pendingApprovals: state.pendingApprovals.map((item) => item.id === approvalId
+        ? { ...item, status: approved ? "accepted" : "declined", resolvedAt: new Date().toISOString() }
+        : item),
+      goals: state.goals.map((item) => item.id === goal.id
+        ? {
+          ...item,
+          memberRecords: (item.memberRecords || []).map((member) =>
+            member.id === approval.member.id ? { ...member, status: approved ? "accepted" : "declined" } : member),
+          members: approved && !item.members.includes(approval.member.name) ? [...item.members, approval.member.name] : item.members,
+          ...(approved && approval.member.role === "trustee"
+            ? {
+              community: {
+                ...item.community,
+                admins: [...new Set([...(item.community.admins || []), approval.member.name])],
+                adminIds: [...new Set([...(item.community.adminIds || []), getDemoUserId(approval.member.name)])],
+              },
+            }
+            : {}),
+        }
+        : item),
+    },
+    error: null,
+  };
+}
+
 export function createDefaultState() {
   const goalId = "sample-pondicherry-trip";
   const openingBalance = 1000;
@@ -164,6 +390,53 @@ export function readDemoState() {
     const parsed = JSON.parse(raw);
     if (!isValidDemoState(parsed)) throw new Error("Saved demo data is incomplete.");
     const defaults = createDefaultState();
+    const familyRoster = Array.isArray(parsed.familyRoster) ? parsed.familyRoster : FAMILY_ROSTER;
+    const goals = parsed.goals.map((goal) => {
+      const community = goal.community && typeof goal.community === "object" ? goal.community : null;
+      const admins = community
+        ? [...new Set([community.organizer, ...(Array.isArray(community.admins) ? community.admins : [])].filter(Boolean))].slice(0, 3)
+        : [];
+      return {
+        ...goal,
+        goal: Math.max(0, Number(goal.goal) || 0),
+        savedAmount: Math.max(0, Number(goal.savedAmount) || 0),
+        members: Array.isArray(goal.members) ? goal.members : [],
+        memberRecords: Array.isArray(goal.memberRecords) ? goal.memberRecords : [],
+        closed: Boolean(goal.closed),
+        ...(community
+          ? {
+            community: {
+              ...community,
+              admins,
+              adminIds: admins.map(getDemoUserId),
+              verificationDocuments: Array.isArray(community.verificationDocuments) ? community.verificationDocuments : [],
+            },
+          }
+          : {}),
+      };
+    });
+    const pendingApprovals = (Array.isArray(parsed.pendingApprovals) ? parsed.pendingApprovals : []).map((approval) => {
+      if (!["family_withdrawal", "friends_withdrawal", "community_disbursement"].includes(approval.type)) return approval;
+      const goal = goals.find((item) => item.id === approval.goalId);
+      if (!goal) return { ...approval, approvals: [], rejections: [] };
+      const requesterId = approval.requestedById || getDemoUserId(approval.requestedBy);
+      const voters = getEligibleApprovalVoters(goal, {
+        requesterId,
+        requesterRole: approval.requestedRole,
+        familyRoster,
+      });
+      const voteIds = (votes) => [...new Set((Array.isArray(votes) ? votes : []).map((vote) =>
+        typeof vote === "string" ? vote : vote?.userId || getDemoUserId(vote?.name)))];
+      return {
+        ...approval,
+        requestedById: requesterId,
+        approvals: voteIds(approval.approvals),
+        rejections: voteIds(approval.rejections),
+        eligibleVoters: voters,
+        eligibleVoterIds: voters.map((voter) => voter.id),
+        requiredApprovals: Number(approval.requiredApprovals) || getRequiredApprovals(goal, requesterId, approval.requestedRole),
+      };
+    });
     const data = {
       ...defaults,
       ...parsed,
@@ -173,23 +446,7 @@ export function readDemoState() {
         ...(parsed.profile || {}),
         id: getDemoUserId(parsed.profile?.name || defaults.profile.name),
       },
-      goals: parsed.goals.map((goal) => ({
-        ...goal,
-        goal: Math.max(0, Number(goal.goal) || 0),
-        savedAmount: Math.max(0, Number(goal.savedAmount) || 0),
-        members: Array.isArray(goal.members) ? goal.members : [],
-        memberRecords: Array.isArray(goal.memberRecords) ? goal.memberRecords : [],
-        closed: Boolean(goal.closed),
-        ...(goal.community && typeof goal.community === "object"
-          ? {
-            community: {
-              ...goal.community,
-              admins: Array.isArray(goal.community.admins) ? goal.community.admins : [],
-              verificationDocuments: Array.isArray(goal.community.verificationDocuments) ? goal.community.verificationDocuments : [],
-            },
-          }
-          : {}),
-      })),
+      goals,
       transactions: parsed.transactions
         .filter((transaction) => transaction && typeof transaction === "object" &&
           ["fund", "deposit", "withdraw"].includes(transaction.type) &&
@@ -202,7 +459,7 @@ export function readDemoState() {
         })),
       letters: Array.isArray(parsed.letters) ? parsed.letters : [],
       chats: parsed.chats && typeof parsed.chats === "object" ? parsed.chats : {},
-      pendingApprovals: Array.isArray(parsed.pendingApprovals) ? parsed.pendingApprovals : [],
+      pendingApprovals,
       inviteCodes: (Array.isArray(parsed.inviteCodes) ? parsed.inviteCodes : []).map((invite) => (
         invite.status === "active" && new Date(invite.expiresAt).getTime() <= Date.now()
           ? { ...invite, status: "expired" }
@@ -210,7 +467,7 @@ export function readDemoState() {
       )),
       seenWrappedKeys: Array.isArray(parsed.seenWrappedKeys) ? parsed.seenWrappedKeys.filter((key) => typeof key === "string") : [],
       friendGroups: Array.isArray(parsed.friendGroups) ? parsed.friendGroups : FRIEND_GROUPS,
-      familyRoster: Array.isArray(parsed.familyRoster) ? parsed.familyRoster : FAMILY_ROSTER,
+      familyRoster,
     };
     return { data, error: null };
   } catch (error) {
@@ -284,7 +541,9 @@ export function createGoalInviteCode({ goalId, goalType, role, createdBy, now = 
     throw new Error("Invite codes must belong to a group goal.");
   }
   if (!["child", "member", "trustee"].includes(role)) throw new Error("Choose a supported invite role.");
-  if ((goalType === "Family" && role !== "child") || (goalType === "Friends" && role !== "member") || (goalType === "Community / Cause" && role !== "trustee")) {
+  if ((goalType === "Family" && role !== "child") ||
+    (goalType === "Friends" && role !== "member") ||
+    (goalType === "Community / Cause" && !["member", "trustee"].includes(role))) {
     throw new Error("The invite role does not match this goal type.");
   }
   const prefix = goalType === "Family" ? "FAM" : goalType === "Friends" ? "FRI" : "CAUSE";
@@ -318,7 +577,7 @@ export function redeemGoalInvite(state, rawCode, memberName, now = new Date()) {
   if (goal.type === "Friends" && goal.members.length + records.filter((member) => member.status === "pending").length >= 6) {
     return { state, error: "This Friends goal already has the maximum of 6 active or pending members." };
   }
-  if (goal.type === "Community / Cause" &&
+  if (goal.type === "Community / Cause" && invite.role === "trustee" &&
     (goal.community?.admins?.length || 0) + records.filter((member) => member.role === "trustee" && member.status === "pending").length >= 3) {
     return { state, error: "This Community / Cause already has the maximum of three active or pending designated admins." };
   }
@@ -389,4 +648,39 @@ export function revokeGoalInvite(state, inviteId) {
     state: { ...state, inviteCodes },
     error: revoked ? null : "Only an active, unused Goal Invite Code can be revoked.",
   };
+}
+
+export function createCommunityGoalInvite(state, goalId, actor, role = "member") {
+  const goal = state.goals.find((item) => item.id === goalId);
+  if (!goal || goal.type !== "Community / Cause") return { state, invite: null, error: "That Community / Cause goal is unavailable." };
+  if (!isCommunityAdmin(goal, actor)) return { state, invite: null, error: "Admin-only control: only a designated admin can issue this code." };
+  if (!["member", "trustee"].includes(role)) return { state, invite: null, error: "Choose a valid Community / Cause invite role." };
+  const pendingTrustees = (goal.memberRecords || []).filter((member) => member.role === "trustee" && member.status === "pending").length;
+  if (role === "trustee" && (goal.community?.admins || []).length + pendingTrustees >= 3) {
+    return { state, invite: null, error: "This Community / Cause already has the maximum of three designated admins." };
+  }
+  const invite = createGoalInviteCode({
+    goalId,
+    goalType: goal.type,
+    role,
+    createdBy: actor.name,
+  });
+  return {
+    state: { ...state, inviteCodes: [...(state.inviteCodes || []), invite] },
+    invite,
+    error: null,
+  };
+}
+
+export function revokeGoalInviteAs(state, inviteId, actor) {
+  const invite = (state.inviteCodes || []).find((item) => item.id === inviteId);
+  const goal = state.goals.find((item) => item.id === invite?.goalId);
+  if (!goal) return { state, error: "That Goal Invite Code is no longer attached to a goal." };
+  const allowed = goal.type === "Community / Cause"
+    ? isCommunityAdmin(goal, actor)
+    : goal.type === "Family"
+      ? actor.role === "parent"
+      : ["member", "parent"].includes(actor.role) && goal.members.includes(actor.name);
+  if (!allowed) return { state, error: "Admin-only control: this demo profile cannot revoke the Goal Invite Code." };
+  return revokeGoalInvite(state, inviteId);
 }

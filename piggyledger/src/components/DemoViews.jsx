@@ -1,15 +1,89 @@
 import { useMemo, useState } from "react";
-import { currency, DEMO_TRANSACTION_CAP, getGoalStatus, getMonthSummary, goalProgress, shortDate } from "../finance";
+import {
+  currency,
+  DEMO_TRANSACTION_CAP,
+  getGoalStatus,
+  getHomeUrgencyNudges,
+  getMonthSummary,
+  goalProgress,
+  isValidGoalDate,
+  shortDate,
+  todayISO,
+} from "../finance";
 import { validateDemoTransaction } from "../demoStore";
-import { Field, PageHeader, ProgressBar, StatCard, EmptyState, TransactionRow } from "./Common";
+import { Field, PageHeader, ProgressBar, StatCard, EmptyState, TransactionRow, Modal } from "./Common";
 import EvolvingPiggy from "./EvolvingPiggy";
 import GoalDeadlineActions from "./GoalDeadlineActions";
 import "./DemoViews.css";
 
-export function HomeView({ state, role, activeGoal, celebrationKey, onOpenGoals, onOpenGoal, onOpenLetter }) {
+export function HomeView({
+  state,
+  role,
+  activeGoal,
+  celebrationKey,
+  onOpenGoals,
+  onOpenGoal,
+  onOpenLetter,
+  onDeposit,
+  onExtendDeadline,
+  canManageGoal,
+}) {
+  const [extendGoalId, setExtendGoalId] = useState(null);
+  const [extendDate, setExtendDate] = useState("");
+  const [quickDepositGoalId, setQuickDepositGoalId] = useState(null);
+  const [quickDepositAmount, setQuickDepositAmount] = useState("");
+  const [quickDepositReason, setQuickDepositReason] = useState("");
+  const [quickError, setQuickError] = useState("");
+  const [quickProcessing, setQuickProcessing] = useState(false);
   const totalSaved = state.goals.reduce((sum, goal) => sum + Number(goal.savedAmount || 0), 0);
   const activeGoals = state.goals.filter((goal) => !goal.closed).length;
   const latest = state.transactions.slice().reverse().filter((item) => item.type === "deposit").slice(0, 3);
+  const nudges = getHomeUrgencyNudges(state.goals);
+  const extendGoal = state.goals.find((goal) => goal.id === extendGoalId);
+  const quickDepositGoal = state.goals.find((goal) => goal.id === quickDepositGoalId);
+
+  const extend = (event) => {
+    event.preventDefault();
+    if (!isValidGoalDate(extendDate)) {
+      setQuickError("Choose today or a future date for this simulated goal.");
+      return;
+    }
+    const result = onExtendDeadline(extendGoalId, extendDate);
+    if (result?.error) {
+      setQuickError(result.error);
+      return;
+    }
+    setExtendGoalId(null);
+    setExtendDate("");
+    setQuickError("");
+  };
+
+  const contribute = (event) => {
+    event.preventDefault();
+    const amount = Number(quickDepositAmount);
+    const validation = validateDemoTransaction(state, {
+      type: "deposit",
+      amount,
+      goalId: quickDepositGoalId,
+      reason: quickDepositReason,
+    });
+    if (!validation.valid) {
+      setQuickError(validation.error);
+      return;
+    }
+    setQuickProcessing(true);
+    const result = onDeposit(quickDepositGoalId, amount, quickDepositReason);
+    setQuickProcessing(false);
+    if (result?.error) {
+      setQuickError(result.error);
+      return;
+    }
+    setQuickDepositGoalId(null);
+    setQuickDepositAmount("");
+    setQuickDepositReason("");
+    setQuickError("");
+  };
+
   return (
     <div className="demo-view">
       <PageHeader
@@ -18,6 +92,53 @@ export function HomeView({ state, role, activeGoal, celebrationKey, onOpenGoals,
         description="A calm look at what your simulated savings are doing."
         action={<span className="home-demo-label">Simulated Demo</span>}
       />
+      {state.goals.length > 0 && (
+        <section className={`home-urgency-strip ${nudges.length ? "has-urgency" : "is-calm"}`} aria-label="Savings goal attention">
+          <div className="urgency-strip-heading">
+            <strong>{nudges.length ? "Needs Attention" : "All goals are on track"}</strong>
+            <span>Simulated Demo · based on your saved goal dates and progress</span>
+          </div>
+          {nudges.length ? (
+            <div className="urgency-items">
+              {nudges.slice(0, 3).map((nudge) => (
+                <article className={`urgency-item urgency-${nudge.type}`} key={`${nudge.type}-${nudge.goal.id}`}>
+                  <div className="urgency-copy">
+                    <span>{nudge.type === "overdue" ? "Deadline passed" : nudge.type === "deadline-near" ? "Deadline near" : "Almost there"}</span>
+                    <strong>{nudge.goal.name}</strong>
+                    <p>
+                      {nudge.type === "overdue"
+                        ? "This goal needs a new plan."
+                        : nudge.type === "deadline-near"
+                          ? nudge.daysRemaining === 0 ? "Deadline is today." : `Deadline in ${nudge.daysRemaining} days.`
+                          : `Just ${currency(nudge.remaining)} left to finish!`}
+                    </p>
+                  </div>
+                  <div className="urgency-actions">
+                    {nudge.type === "overdue" ? (
+                      canManageGoal(nudge.goal)
+                        ? <button type="button" onClick={() => {
+                          setExtendGoalId(nudge.goal.id);
+                          setExtendDate("");
+                          setQuickError("");
+                        }}>Extend Deadline</button>
+                        : <span className="admin-only-note">Admin-only control</span>
+                    ) : (
+                      <button type="button" onClick={() => {
+                        setQuickDepositGoalId(nudge.goal.id);
+                        setQuickDepositAmount("");
+                        setQuickDepositReason("");
+                        setQuickError("");
+                      }}>Contribute Now</button>
+                    )}
+                    <button type="button" className="urgency-view" onClick={() => onOpenGoal(nudge.goal.id)}>View Goal</button>
+                  </div>
+                </article>
+              ))}
+              {nudges.length > 3 && <p className="urgency-more">+{nudges.length - 3} more goals need attention</p>}
+            </div>
+          ) : <p className="urgency-calm-copy">No overdue, near-deadline, or almost-complete goals right now.</p>}
+        </section>
+      )}
       <section className="home-stats">
         {role !== "Child" && <StatCard icon="◎" label="Simulated wallet" value={currency(state.walletBalance)} note="Demo balance only" />}
         <StatCard icon="◉" label="Saved across goals" value={currency(totalSaved)} note={`${activeGoals} active ${activeGoals === 1 ? "goal" : "goals"}`} />
@@ -58,11 +179,39 @@ export function HomeView({ state, role, activeGoal, celebrationKey, onOpenGoals,
         <div><span>✦ Piggy Letter</span><h2>A useful note, when AI is connected.</h2></div>
         <button type="button" onClick={onOpenLetter}>Open mailbox</button>
       </section>
+      {extendGoal && (
+        <Modal title={`Extend ${extendGoal.name}`} onClose={() => { setExtendGoalId(null); setQuickError(""); }}>
+          <form onSubmit={extend} className="deadline-form">
+            <p>Choose a new target date. This only updates the simulated goal plan.</p>
+            <Field label="New target date · Simulated Demo" type="date" min={todayISO()} value={extendDate} onChange={(event) => setExtendDate(event.target.value)} />
+            {quickError && <p className="dashboard-error" role="alert">{quickError}</p>}
+            <div className="modal-actions">
+              <button type="button" className="demo-secondary" onClick={() => setExtendGoalId(null)}>Cancel</button>
+              <button type="submit" className="demo-primary">Save new deadline</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+      {quickDepositGoal && (
+        <Modal title={`Contribute to ${quickDepositGoal.name}`} onClose={() => { setQuickDepositGoalId(null); setQuickError(""); }}>
+          <form onSubmit={contribute} className="deadline-form">
+            <Field label="Simulated contribution (₹)" type="number" min="1" step="1" value={quickDepositAmount} onChange={(event) => setQuickDepositAmount(event.target.value)} />
+            {Number(quickDepositAmount) > DEMO_TRANSACTION_CAP && (
+              <Field label="Required reason for high-value contribution" value={quickDepositReason} onChange={(event) => setQuickDepositReason(event.target.value)} />
+            )}
+            {quickError && <p className="dashboard-error" role="alert">{quickError}</p>}
+            <div className="modal-actions">
+              <button type="button" className="demo-secondary" onClick={() => setQuickDepositGoalId(null)}>Cancel</button>
+              <button type="submit" className="demo-primary" disabled={quickProcessing}>{quickProcessing ? "Processing…" : "Add simulated contribution"}</button>
+            </div>
+          </form>
+        </Modal>
+      )}
     </div>
   );
 }
 
-export function GoalsView({ state, role, onCreate, onOpenGoal, onExtendDeadline, onCloseGoal, onRedeemInvite }) {
+export function GoalsView({ state, role, onCreate, onOpenGoal, onExtendDeadline, onCloseGoal, onRedeemInvite, canManageGoal }) {
   const [inviteCode, setInviteCode] = useState("");
   const [memberName, setMemberName] = useState(state.profile.name);
   const [inviteError, setInviteError] = useState("");
@@ -112,7 +261,13 @@ export function GoalsView({ state, role, onCreate, onOpenGoal, onExtendDeadline,
                 {goal.members?.length > 1 && <p>{goal.members.length} simulated members</p>}
                 {goal.community?.verificationStatus && <span className="simulated-verification">{goal.community.verificationStatus} · Simulated Demo</span>}
               </button>
-              <GoalDeadlineActions goal={goal} onExtend={onExtendDeadline} onCloseGoal={onCloseGoal} disabled={goal.closed} />
+              <GoalDeadlineActions
+                goal={goal}
+                onExtend={onExtendDeadline}
+                onCloseGoal={onCloseGoal}
+                disabled={goal.closed}
+                canManage={canManageGoal(goal)}
+              />
             </article>
           ))}
         </div>

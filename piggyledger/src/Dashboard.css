@@ -141,10 +141,40 @@
 
 .member-progress {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 9px 0;
   border-top: 1px dashed #ddd3cc;
+}
+
+.member-progress > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.member-progress .admin-only-note {
+  margin-left: auto;
+}
+
+.admin-only-note {
+  color: #766e72;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.community-policy-control {
+  grid-column: 1 / -1;
+}
+
+.community-policy-control select {
+  min-height: 38px;
+  max-width: 100%;
+  padding: 6px 9px;
+  border: 1px solid #29252a;
+  border-radius: 8px;
+  background: #fff;
+  font: inherit;
 }
 
 .dashboard-grid > .deadline-banner {

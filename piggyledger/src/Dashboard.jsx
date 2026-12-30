@@ -19,6 +19,9 @@ function Dashboard({
   onRevokeInvite,
   onUpdateCommunityDocument,
   onVerifyCommunity,
+  onUpdateCommunityPolicy,
+  onRemoveCommunityMember,
+  canManageCommunity = true,
   celebrationKey,
 }) {
   const [depositAmount, setDepositAmount] = useState("");
@@ -29,8 +32,10 @@ function Dashboard({
   const [withdrawReason, setWithdrawReason] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
   const [inviteName, setInviteName] = useState("");
+  const [communityInviteRole, setCommunityInviteRole] = useState("member");
   const [generatedInvite, setGeneratedInvite] = useState("");
   const [requestError, setRequestError] = useState("");
+  const [communityError, setCommunityError] = useState("");
   const progress = goalProgress(goal);
   const goalTransactions = state.transactions.slice().reverse().filter((item) => item.goalId === goal.id).slice(0, 5);
   const verificationDocuments = goal.community?.verificationDocuments || [];
@@ -76,9 +81,9 @@ function Dashboard({
     }
     setReaction(result?.pending
       ? goal.type === "Community / Cause"
-        ? "Your disbursement request is waiting for a different demo Reviewer."
+        ? "Your disbursement request is waiting for two distinct designated admin votes."
         : goal.type === "Friends"
-          ? "Your withdrawal request is waiting for another goal member."
+          ? "Your withdrawal request is waiting for the required member majority."
           : "Your withdrawal request is waiting for the Parent."
       : "The coins are back in the simulated wallet.");
     setWithdrawAmount("");
@@ -88,7 +93,13 @@ function Dashboard({
 
   return (
     <div className="dashboard-grid">
-      <GoalDeadlineActions goal={goal} onExtend={onExtendDeadline} onCloseGoal={onCloseGoal} disabled={isProcessing} />
+      <GoalDeadlineActions
+        goal={goal}
+        onExtend={onExtendDeadline}
+        onCloseGoal={onCloseGoal}
+        disabled={isProcessing}
+        canManage={goal.type !== "Community / Cause" || canManageCommunity}
+      />
       <section className="goal-summary">
         {goal.closed && <p className="goal-closed-banner">This goal is closed. Its ledger remains visible as Simulated Demo history.</p>}
         <div className="goal-summary-heading">
@@ -135,6 +146,25 @@ function Dashboard({
           <div><span>Multi-admin control</span><strong>{goal.community?.admins?.length || 0} designated admins · 2 approvals required</strong></div>
           <div><span>Ledger protocol</span><strong>Append-only immutable demo log</strong></div>
           <div><span>Contributors</span><strong>{new Set(state.transactions.filter((item) => item.goalId === goal.id && item.type === "deposit").map((item) => item.user)).size}</strong></div>
+          <div className="community-policy-control">
+            <span>Surplus / deadline policy · Simulated Demo</span>
+            {canManageCommunity ? (
+              <select value={goal.community?.surplusPolicy || "Refund to wallet"} onChange={(event) => {
+                const result = onUpdateCommunityPolicy(goal.id, event.target.value);
+                setCommunityError(result?.error || "");
+              }}>
+                <option>Refund to wallet</option>
+                <option>Extend deadline</option>
+                <option>Transfer to backup cause</option>
+              </select>
+            ) : (
+              <>
+                <strong>{goal.community?.surplusPolicy || "Refund to wallet"}</strong>
+                <small>Admin-only control</small>
+              </>
+            )}
+          </div>
+          {communityError && <p className="dashboard-error" role="alert">{communityError}</p>}
         </section>
       )}
       {goal.type === "Community / Cause" && (
@@ -149,18 +179,25 @@ function Dashboard({
               <input
                 type="file"
                 aria-label={`${document.label} filename`}
-                onChange={(event) => onUpdateCommunityDocument(goal.id, document.id, {
-                  filename: event.target.files?.[0]?.name || "",
-                  checked: false,
-                })}
+                disabled={!canManageCommunity}
+                onChange={(event) => {
+                  const result = onUpdateCommunityDocument(goal.id, document.id, {
+                    filename: event.target.files?.[0]?.name || "",
+                    checked: false,
+                  });
+                  setCommunityError(result?.error || "");
+                }}
               />
               <small>{document.filename || "No filename selected"}</small>
               <input
                 type="checkbox"
                 aria-label={`${document.label} checked for this demo`}
                 checked={Boolean(document.checked)}
-                disabled={!document.filename}
-                onChange={(event) => onUpdateCommunityDocument(goal.id, document.id, { checked: event.target.checked })}
+                disabled={!canManageCommunity || !document.filename}
+                onChange={(event) => {
+                  const result = onUpdateCommunityDocument(goal.id, document.id, { checked: event.target.checked });
+                  setCommunityError(result?.error || "");
+                }}
               />
             </label>
           ))}
@@ -168,10 +205,14 @@ function Dashboard({
             <p className="verification-lock" role="status">Pending Verification · Disbursements are locked until all three document filenames are checked.</p>
           )}
           {hasVerifiedDocuments && goal.community?.verificationStatus !== "Simulated Verified" && (
-            <button type="button" className="action-secondary" onClick={() => onVerifyCommunity(goal.id)}>
-              Mark Simulated Verified
-            </button>
+            canManageCommunity
+              ? <button type="button" className="action-secondary" onClick={() => {
+                const result = onVerifyCommunity(goal.id);
+                setCommunityError(result?.error || "");
+              }}>Mark Simulated Verified</button>
+              : <p className="approval-wait">Admin-only control · a designated admin can update this demo status</p>
           )}
+          {!canManageCommunity && <p className="approval-wait">Admin-only control · document metadata cannot be edited by this profile</p>}
         </section>
       )}
       <EvolvingPiggy goal={goal} reaction={reaction} celebrationKey={celebrationKey} />
@@ -197,6 +238,18 @@ function Dashboard({
               <div className="member-progress" key={member}>
                 <span>{member}</span>
                 <strong>{currency(memberTotal)}</strong>
+                {goal.type === "Community / Cause" && canManageCommunity &&
+                  !goal.community?.admins?.includes(member) && (
+                    <button type="button" className="invite-revoke" onClick={() => {
+                      const memberRecord = goal.memberRecords?.find((record) => record.name === member);
+                      const result = memberRecord
+                        ? onRemoveCommunityMember(goal.id, memberRecord.id)
+                        : { error: "Member metadata is missing." };
+                      setCommunityError(result?.error || "");
+                    }}>Remove member</button>
+                  )}
+                {goal.type === "Community / Cause" && !canManageCommunity &&
+                  <small className="admin-only-note">Admin-only control</small>}
               </div>
             );
           })}
@@ -206,29 +259,41 @@ function Dashboard({
         <section className="goal-invite-panel">
           <h3>Goal Invite Codes · Simulated Demo</h3>
           <p>Codes are scoped to this goal, expire in 24 hours, burn after one use, and are stored locally in this browser.</p>
-          <div className="invite-generate-row">
-            {goal.type === "Family" && (
-              <Field label="Child name" value={inviteName} onChange={(event) => setInviteName(event.target.value)} />
+          {goal.type === "Community / Cause" && !canManageCommunity
+            ? <p className="approval-wait">Admin-only control · only a designated admin can issue or revoke codes</p>
+            : (
+              <div className="invite-generate-row">
+                {goal.type === "Family" && (
+                  <Field label="Child name" value={inviteName} onChange={(event) => setInviteName(event.target.value)} />
+                )}
+                {goal.type === "Community / Cause" && (
+                  <Field label="Invite role · Simulated Demo">
+                    <select value={communityInviteRole} onChange={(event) => setCommunityInviteRole(event.target.value)}>
+                      <option value="member">Member</option>
+                      <option value="trustee">Co-admin / Trustee</option>
+                    </select>
+                  </Field>
+                )}
+                <button type="button" className="action-secondary" onClick={() => {
+                  const roleToInvite = goal.type === "Family" ? "child" : goal.type === "Community / Cause" ? communityInviteRole : "member";
+                  const invite = onGenerateInvite(goal.id, roleToInvite, inviteName);
+                  if (invite?.error) setRequestError(invite.error);
+                  else {
+                    setGeneratedInvite(invite.code);
+                    setInviteName("");
+                    setRequestError("");
+                  }
+                }}>
+                  {goal.type === "Family" ? "Add Child (Generate Demo Code)" : "Generate Goal Invite Code"}
+                </button>
+              </div>
             )}
-            <button type="button" className="action-secondary" onClick={() => {
-              const roleToInvite = goal.type === "Family" ? "child" : goal.type === "Community / Cause" ? "trustee" : "member";
-              const invite = onGenerateInvite(goal.id, roleToInvite, inviteName);
-              if (invite?.error) setRequestError(invite.error);
-              else {
-                setGeneratedInvite(invite.code);
-                setInviteName("");
-                setRequestError("");
-              }
-            }}>
-              {goal.type === "Family" ? "Add Child (Generate Demo Code)" : "Generate Goal Invite Code"}
-            </button>
-          </div>
           {generatedInvite && <p className="generated-invite-code">New Goal Invite Code: <strong>{generatedInvite}</strong> · Simulated Demo</p>}
           {requestError && <p className="dashboard-error" role="alert">{requestError}</p>}
           {(state.inviteCodes || []).filter((invite) => invite.goalId === goal.id).map((invite) => (
             <div className="invite-code-row" key={invite.id}>
               <div><strong>{invite.code}</strong><span>{invite.role} · {invite.status} · expires {new Date(invite.expiresAt).toLocaleString("en-IN")}</span></div>
-              {invite.status === "active" && (
+              {invite.status === "active" && (goal.type !== "Community / Cause" || canManageCommunity) && (
                 <button type="button" className="invite-revoke" onClick={() => {
                   const result = onRevokeInvite(invite.id);
                   if (result?.error) setRequestError(result.error);
