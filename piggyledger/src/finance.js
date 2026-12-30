@@ -215,6 +215,26 @@ export function getWrappedActivityBuckets(transactions = [], mode = "month", per
   return { labels, values };
 }
 
+export function getYearSummary(transactions = [], year) {
+  const safeTransactions = Array.isArray(transactions) ? transactions : [];
+  const selected = safeTransactions.filter((item) => item.timestamp?.slice(0, 4) === year);
+  const deposits = selected.filter((item) => item.type === "deposit");
+  const withdrawals = selected.filter((item) => item.type === "withdraw");
+  const activity = getWrappedActivityBuckets(selected, "year", year);
+  const busiestIndex = activity.values.indexOf(Math.max(...activity.values));
+  const total = (items) => items.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+
+  return {
+    deposits: total(deposits),
+    depositCount: deposits.length,
+    withdrawals: total(withdrawals),
+    net: total(deposits) - total(withdrawals),
+    biggestDeposit: deposits.reduce((largest, item) => Math.max(largest, Number(item.amount) || 0), 0),
+    busiestWeek: activity.values.some((value) => value > 0) ? activity.labels[busiestIndex] : null,
+    previousMonthDeposits: 0,
+  };
+}
+
 export function getWrappedInsights(state, mode = "month", period) {
   const transactions = (Array.isArray(state?.transactions) ? state.transactions : [])
     .filter((transaction) => {
@@ -228,7 +248,7 @@ export function getWrappedInsights(state, mode = "month", period) {
   for (const transaction of deposits) {
     const goal = state.goals.find((item) => item.id === transaction.goalId);
     if (!goal) continue;
-    const current = byGoal.get(goal.id) || { name: goal.name, amount: 0 };
+    const current = byGoal.get(goal.id) || { goalId: goal.id, name: goal.name, amount: 0 };
     current.amount += Number(transaction.amount) || 0;
     byGoal.set(goal.id, current);
   }
@@ -252,6 +272,16 @@ export function getWrappedInsights(state, mode = "month", period) {
     buddyTotals.set(name, current + (Number(transaction.amount) || 0));
   }
   const moneyBuddyEntry = [...buddyTotals.entries()].sort((first, second) => second[1] - first[1])[0];
+  const contributorsByGoal = new Map();
+  for (const transaction of deposits) {
+    if (!transaction.goalId) continue;
+    const contributor = transaction.userId || transaction.user;
+    if (!contributor) continue;
+    const contributors = contributorsByGoal.get(transaction.goalId) || new Set();
+    contributors.add(contributor);
+    contributorsByGoal.set(transaction.goalId, contributors);
+  }
+  const hasGroupActivity = [...contributorsByGoal.values()].some((contributors) => contributors.size > 1);
   const totalSaved = transactions.reduce((sum, transaction) => (
     sum + (transaction.type === "deposit" ? 1 : transaction.type === "withdraw" ? -1 : 0) * (Number(transaction.amount) || 0)
   ), 0);
@@ -260,7 +290,8 @@ export function getWrappedInsights(state, mode = "month", period) {
     goalsCompleted: (state.goals || []).filter((goal) => Number(goal.goal) > 0 && goalProgress(goal) >= 100).length,
     totalSaved,
     moneyBuddy: moneyBuddyEntry ? { name: moneyBuddyEntry[0], amount: moneyBuddyEntry[1] } : null,
-    hasActivity: transactions.length > 0,
+    hasGroupActivity,
+    hasActivity: transactions.some((transaction) => ["deposit", "withdraw"].includes(transaction.type)),
   };
 }
 
